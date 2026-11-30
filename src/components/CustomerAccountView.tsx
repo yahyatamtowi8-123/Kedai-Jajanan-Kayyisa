@@ -7,7 +7,9 @@ import {
   CheckCircle2,
   Gift,
   LogOut,
+  Maximize2,
   MessageCircle,
+  Minimize2,
   RotateCcw,
   Save,
   User,
@@ -25,6 +27,7 @@ import {
   doesCustomerMatchWinner,
   findRewardClaimForWinner,
   formatMonthLabel,
+  getRewardOptionsForWinner,
   validateCustomerRegistration,
   type StorefrontRewardStatus,
 } from '../utils/business';
@@ -41,8 +44,11 @@ interface CustomerAccountViewProps {
   rewardClaims: RewardClaim[];
   onUpdateProfile: (updated: CustomerAccount) => void;
   onClaimReward: (winner: MonthlyWinner) => void;
+  onOpenRewardSelection: () => void;
   onBackToStorefront: () => void;
   onLogout: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 export function CustomerAccountView({
@@ -54,8 +60,11 @@ export function CustomerAccountView({
   rewardClaims,
   onUpdateProfile,
   onClaimReward,
+  onOpenRewardSelection,
   onBackToStorefront,
   onLogout,
+  isFullscreen = false,
+  onToggleFullscreen,
 }: CustomerAccountViewProps) {
   const [name, setName] = useState(customer.name);
   const [address, setAddress] = useState(customer.address);
@@ -86,6 +95,15 @@ export function CustomerAccountView({
     if (!myWinEntry) return undefined;
     return findRewardClaimForWinner(rewardClaims, myWinEntry.monthKey, myWinEntry.rank);
   }, [myWinEntry, rewardClaims]);
+
+  const myRewardOptions = useMemo(
+    () =>
+      myWinEntry
+        ? getRewardOptionsForWinner(myWinEntry, settings.rewardSettings)
+        : [],
+    [myWinEntry, settings.rewardSettings]
+  );
+  const hasRewardChoices = myRewardOptions.length >= 2;
 
   const claimCheck = useMemo(() => {
     if (!myWinEntry) {
@@ -186,6 +204,24 @@ export function CustomerAccountView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
+            {onToggleFullscreen && (
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
+                title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                className="inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-3 sm:py-2 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+                <span className="hidden sm:inline">
+                  {isFullscreen ? 'Keluar Penuh' : 'Layar Penuh'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onBackToStorefront}
@@ -228,6 +264,11 @@ export function CustomerAccountView({
                   Berdasarkan {myWinEntry.orderCount} pesanan selesai dengan total belanja{' '}
                   <strong>{formatRupiah(myWinEntry.totalSpent)}</strong>.
                 </p>
+                {hasRewardChoices && !myExistingClaim && (
+                  <p className="text-xs font-medium text-pink-700">
+                    Tersedia {myRewardOptions.length} pilihan hadiah: {myRewardOptions.join(' · ')}
+                  </p>
+                )}
               </div>
 
               {myExistingClaim ? (
@@ -235,6 +276,9 @@ export function CustomerAccountView({
                   <p className="text-xs font-semibold text-emerald-700 flex items-center gap-1.5">
                     <CheckCircle2 className="w-4 h-4" />
                     <span>Reward Sudah Diklaim</span>
+                  </p>
+                  <p className="text-xs font-semibold text-slate-800">
+                    Hadiah: {myExistingClaim.prizeTitle}
                   </p>
                   <p className="font-mono text-sm font-bold text-[#231521]">
                     Kode: {myExistingClaim.voucherCode}
@@ -257,11 +301,15 @@ export function CustomerAccountView({
               ) : claimCheck.allowed ? (
                 <button
                   type="button"
-                  onClick={() => onClaimReward(myWinEntry)}
+                  onClick={() =>
+                    hasRewardChoices ? onOpenRewardSelection() : onClaimReward(myWinEntry)
+                  }
                   className="inline-flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] hover:brightness-105 text-white text-sm font-semibold shadow-md shadow-pink-500/25 transition-all shrink-0"
                 >
                   <Gift className="w-4 h-4" />
-                  <span>Klaim Reward Sekarang</span>
+                  <span>
+                    {hasRewardChoices ? 'Pilih & Klaim Reward' : 'Klaim Reward Sekarang'}
+                  </span>
                 </button>
               ) : null}
             </div>

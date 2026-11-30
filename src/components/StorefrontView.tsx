@@ -6,6 +6,8 @@ import {
   Heart,
   Lock,
   MapPin,
+  Maximize2,
+  Minimize2,
   Minus,
   Plus,
   Search,
@@ -21,12 +23,15 @@ import type {
   CustomerAccount,
   Product,
   ProductCategory,
+  RewardClaim,
   StoreSettings,
 } from '../types';
 import {
   calculateCartTotals,
   doesCustomerMatchWinner,
+  findRewardClaimForWinner,
   formatMonthLabel,
+  hasRewardChoicesForWinner,
   type StorefrontRewardStatus,
 } from '../utils/business';
 import { formatRupiah } from '../utils/format';
@@ -49,6 +54,10 @@ interface StorefrontViewProps {
   isAdminLoggedIn: boolean;
   loggedInCustomer: CustomerAccount | null;
   rewardStatus: StorefrontRewardStatus;
+  rewardClaims: RewardClaim[];
+  onOpenRewardSelection: () => void;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
 }
 
 type CategoryFilter = 'Semua' | ProductCategory;
@@ -67,6 +76,10 @@ export function StorefrontView({
   isAdminLoggedIn,
   loggedInCustomer,
   rewardStatus,
+  rewardClaims,
+  onOpenRewardSelection,
+  isFullscreen = false,
+  onToggleFullscreen,
 }: StorefrontViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('Semua');
@@ -100,10 +113,34 @@ export function StorefrontView({
     [products]
   );
 
-  const isLoggedInWinner = useMemo(() => {
-    if (!loggedInCustomer || !rewardStatus.isOfficial) return false;
-    return rewardStatus.winners.some((w) => doesCustomerMatchWinner(loggedInCustomer, w));
+  const loggedInWinner = useMemo(() => {
+    if (!loggedInCustomer || !rewardStatus.isOfficial) return null;
+    return (
+      rewardStatus.winners.find((w) => doesCustomerMatchWinner(loggedInCustomer, w)) || null
+    );
   }, [loggedInCustomer, rewardStatus]);
+
+  const isLoggedInWinner = Boolean(loggedInWinner);
+  const winnerHasChoices = useMemo(
+    () =>
+      Boolean(
+        loggedInWinner &&
+          hasRewardChoicesForWinner(loggedInWinner, settings.rewardSettings)
+      ),
+    [loggedInWinner, settings.rewardSettings]
+  );
+  const winnerAlreadyClaimed = useMemo(
+    () =>
+      Boolean(
+        loggedInWinner &&
+          findRewardClaimForWinner(
+            rewardClaims,
+            loggedInWinner.monthKey,
+            loggedInWinner.rank
+          )
+      ),
+    [loggedInWinner, rewardClaims]
+  );
 
   const winnerQuota = settings.rewardSettings?.winnerCount || 3;
 
@@ -146,6 +183,21 @@ export function StorefrontView({
 
             {/* Tombol ikon minimalis khusus HP */}
             <div className="flex items-center gap-2 md:hidden shrink-0">
+              {onToggleFullscreen && (
+                <button
+                  type="button"
+                  onClick={onToggleFullscreen}
+                  aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
+                  title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                  className="w-10 h-10 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-pink-700 hover:bg-pink-50 transition-colors"
+                >
+                  {isFullscreen ? (
+                    <Minimize2 className="w-4 h-4" />
+                  ) : (
+                    <Maximize2 className="w-4 h-4" />
+                  )}
+                </button>
+              )}
               <button
                 type="button"
                 onClick={onOpenCart}
@@ -255,6 +307,22 @@ export function StorefrontView({
                 </>
               )}
             </button>
+
+            {onToggleFullscreen && (
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
+                title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                className="hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-2xl border border-pink-200 bg-white text-pink-700 hover:bg-[#FDF2F8] transition-colors shrink-0"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
+            )}
           </div>
         </div>
       </header>
@@ -346,12 +414,22 @@ export function StorefrontView({
                 {rewardStatus.isOfficial && (isLoggedInWinner || !loggedInCustomer) && (
                   <button
                     type="button"
-                    onClick={isLoggedInWinner ? onOpenCustomerAccount : onOpenLogin}
+                    onClick={
+                      isLoggedInWinner
+                        ? winnerHasChoices && !winnerAlreadyClaimed
+                          ? onOpenRewardSelection
+                          : onOpenCustomerAccount
+                        : onOpenLogin
+                    }
                     className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold hover:brightness-105 transition-all self-start sm:self-auto whitespace-nowrap"
                   >
                     <Gift className="w-4 h-4" />
                     <span>
-                      {isLoggedInWinner ? 'Klaim Reward di Akun Saya' : 'Login Pemenang untuk Klaim'}
+                      {isLoggedInWinner
+                        ? winnerHasChoices && !winnerAlreadyClaimed
+                          ? 'Pilih & Klaim Reward'
+                          : 'Klaim Reward di Akun Saya'
+                        : 'Login Pemenang untuk Klaim'}
                     </span>
                   </button>
                 )}
@@ -361,6 +439,10 @@ export function StorefrontView({
                 {rewardStatus.winners.map((winner) => {
                   const RankIcon =
                     winner.rank === 1 ? Crown : winner.rank === 2 ? Star : Heart;
+                  const rankHasChoices = hasRewardChoicesForWinner(
+                    winner,
+                    settings.rewardSettings
+                  );
                   return (
                     <article
                       key={`${winner.monthKey}-${winner.rank}`}
@@ -387,7 +469,9 @@ export function StorefrontView({
 
                       <div className="pt-2 border-t border-pink-50 flex items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <p className="text-[11px] text-slate-500">Hadiah Reward</p>
+                          <p className="text-[11px] text-slate-500">
+                            {rankHasChoices ? 'Pilihan Hadiah Reward' : 'Hadiah Reward'}
+                          </p>
                           <p className="text-xs font-semibold text-[#231521] truncate">
                             {winner.prizeTitle}
                           </p>
@@ -673,6 +757,25 @@ export function StorefrontView({
               {loggedInCustomer ? 'Akun Saya' : isAdminLoggedIn ? 'Panel Admin' : 'Login'}
             </span>
           </button>
+
+          {onToggleFullscreen && (
+            <button
+              type="button"
+              onClick={() => {
+                setFloatingMenuOpen(false);
+                onToggleFullscreen();
+              }}
+              aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
+              className="col-span-2 flex items-center justify-center gap-2 px-3 py-2 rounded-2xl text-xs font-semibold bg-white border border-pink-200 text-pink-700 hover:bg-[#FDF2F8] transition-colors"
+            >
+              {isFullscreen ? (
+                <Minimize2 className="w-4 h-4 shrink-0" />
+              ) : (
+                <Maximize2 className="w-4 h-4 shrink-0" />
+              )}
+              <span>{isFullscreen ? 'Keluar Layar Penuh' : 'Masuk Layar Penuh'}</span>
+            </button>
+          )}
         </div>
       </DraggableFloatingDock>
 

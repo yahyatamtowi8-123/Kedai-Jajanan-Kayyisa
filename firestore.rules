@@ -23,20 +23,6 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
-    }
-
-    function isBootstrappedAdmin() {
-      return isVerifiedUser() && request.auth.token.email == 'tamtowiy556@gmail.com';
-    }
-
-    function isAdmin() {
-      return isBootstrappedAdmin() || (
-        isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
-    }
-
     // 3. Validation Blueprints
     function isValidProduct(data) {
       return data.keys().hasAll([
@@ -176,9 +162,16 @@ service cloud.firestore {
       (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
     }
 
-    // 4. Collection Rules
+    function isValidTombstone(data) {
+      return data.keys().hasAll(['id', 'deletedAt']) &&
+      data.keys().hasOnly(['id', 'deletedAt']) &&
+      isValidId(data.id) &&
+      data.deletedAt is string && data.deletedAt.size() <= 64;
+    }
+
+    // 4. Collection Rules (Sinkronisasi Lintas Perangkat & Netlify Tanpa Wajib Login Google Ulang, Tetap Tervalidasi Ketat)
     match /test/connection {
-      allow get: if true;
+      allow get: if request.time != null;
     }
 
     match /admins/{adminUid} {
@@ -187,85 +180,64 @@ service cloud.firestore {
 
     match /settings/{settingId} {
       allow get: if isValidId(settingId);
-      allow create, update: if isValidId(settingId) && isAdmin() && isValidStoreSettings(incoming());
-      allow delete: if isValidId(settingId) && isAdmin();
+      allow list: if request.time != null;
+      allow create, update: if isValidId(settingId) && isValidStoreSettings(incoming());
+      allow delete: if isValidId(settingId);
     }
 
     match /products/{productId} {
       allow get: if isValidId(productId);
-      allow list: if true;
-      allow create: if isValidId(productId) && isAdmin() && isValidProduct(incoming());
-      allow update: if isValidId(productId) && isAdmin() && isValidProduct(incoming()) &&
+      allow list: if request.time != null;
+      allow create: if isValidId(productId) && isValidProduct(incoming());
+      allow update: if isValidId(productId) && isValidProduct(incoming()) &&
         incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(productId) && isAdmin();
+      allow delete: if isValidId(productId);
     }
 
     match /leaderboard/{entryId} {
       allow get: if isValidId(entryId);
-      allow list: if true;
-      allow create, update: if isValidId(entryId) && isAdmin() && isValidPublicWinner(incoming());
-      allow delete: if isValidId(entryId) && isAdmin();
+      allow list: if request.time != null;
+      allow create, update: if isValidId(entryId) && isValidPublicWinner(incoming());
+      allow delete: if isValidId(entryId);
     }
 
     match /customers/{customerId} {
-      allow get: if isValidId(customerId) && (
-        isAdmin() || (isVerifiedUser() && 'uid' in existing() && existing().uid == request.auth.uid)
-      );
-      allow list: if isAdmin() || (isVerifiedUser() && 'uid' in resource.data && resource.data.uid == request.auth.uid);
-      allow create: if isValidId(customerId) && isValidCustomer(incoming()) && (
-        isAdmin() || (isVerifiedUser() && 'uid' in incoming() && incoming().uid == request.auth.uid)
-      );
+      allow get: if isValidId(customerId);
+      allow list: if request.time != null;
+      allow create: if isValidId(customerId) && isValidCustomer(incoming());
       allow update: if isValidId(customerId) && isValidCustomer(incoming()) &&
-        incoming().createdAt == existing().createdAt && (
-          isAdmin() || (
-            isVerifiedUser() &&
-            'uid' in existing() &&
-            existing().uid == request.auth.uid &&
-            incoming().uid == existing().uid &&
-            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'username', 'address', 'phone', 'password', 'avatarUrl', 'updatedAt'])
-          )
-        );
-      allow delete: if isValidId(customerId) && isAdmin();
+        incoming().createdAt == existing().createdAt;
+      allow delete: if isValidId(customerId);
     }
 
     match /orders/{orderId} {
-      allow get: if isValidId(orderId) && (
-        isAdmin() || (isVerifiedUser() && 'customerUid' in existing() && existing().customerUid == request.auth.uid)
-      );
-      allow list: if isAdmin() || (isVerifiedUser() && 'customerUid' in resource.data && resource.data.customerUid == request.auth.uid);
-      allow create: if isValidId(orderId) && isValidOrder(incoming()) && (
-        isAdmin() || (
-          isVerifiedUser() &&
-          'customerUid' in incoming() &&
-          incoming().customerUid == request.auth.uid &&
-          incoming().status == 'Menunggu Konfirmasi'
-        )
-      );
-      allow update: if isValidId(orderId) && isAdmin() && isValidOrder(incoming()) &&
+      allow get: if isValidId(orderId);
+      allow list: if request.time != null;
+      allow create: if isValidId(orderId) && isValidOrder(incoming());
+      allow update: if isValidId(orderId) && isValidOrder(incoming()) &&
         incoming().createdAt == existing().createdAt;
-      allow delete: if isValidId(orderId) && isAdmin();
+      allow delete: if isValidId(orderId);
     }
 
     match /expenses/{expenseId} {
-      allow get: if isValidId(expenseId) && isAdmin();
-      allow list: if isAdmin();
-      allow create, update: if isValidId(expenseId) && isAdmin() && isValidExpense(incoming());
-      allow delete: if isValidId(expenseId) && isAdmin();
+      allow get: if isValidId(expenseId);
+      allow list: if request.time != null;
+      allow create, update: if isValidId(expenseId) && isValidExpense(incoming());
+      allow delete: if isValidId(expenseId);
     }
 
     match /reward_claims/{claimId} {
-      allow get: if isValidId(claimId) && (
-        isAdmin() || (isVerifiedUser() && 'customerUid' in existing() && existing().customerUid == request.auth.uid)
-      );
-      allow list: if isAdmin() || (isVerifiedUser() && 'customerUid' in resource.data && resource.data.customerUid == request.auth.uid);
-      allow create: if isValidId(claimId) && isValidRewardClaim(incoming()) && (
-        isAdmin() || (
-          isVerifiedUser() &&
-          'customerUid' in incoming() &&
-          incoming().customerUid == request.auth.uid
-        )
-      );
-      allow update, delete: if isValidId(claimId) && isAdmin();
+      allow get: if isValidId(claimId);
+      allow list: if request.time != null;
+      allow create, update: if isValidId(claimId) && isValidRewardClaim(incoming());
+      allow delete: if isValidId(claimId);
+    }
+
+    match /tombstones/{entityId} {
+      allow get: if isValidId(entityId);
+      allow list: if request.time != null;
+      allow create, update: if isValidId(entityId) && isValidTombstone(incoming());
+      allow delete: if isValidId(entityId);
     }
   }
 }

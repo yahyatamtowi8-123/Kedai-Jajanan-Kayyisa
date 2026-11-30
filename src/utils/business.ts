@@ -643,12 +643,64 @@ export function syncRewardPrizesCount(
   const result: RewardPrize[] = [];
   for (let rank = 1; rank <= safeCount; rank += 1) {
     const existing = currentPrizes.find((p) => p.rank === rank);
+    const cleanedOptions = Array.isArray(existing?.options)
+      ? existing.options.map((opt) => opt.trim()).filter(Boolean)
+      : undefined;
     result.push({
       rank,
       title: existing?.title || `Hadiah Juara ${rank}`,
+      ...(cleanedOptions && cleanedOptions.length > 0 ? { options: cleanedOptions } : {}),
     });
   }
   return result;
+}
+
+export function getRewardOptionsForWinner(
+  winner: Pick<MonthlyWinner, 'rank' | 'prizeTitle'>,
+  rewardSettings: RewardSettings | undefined
+): string[] {
+  const prize = rewardSettings?.prizes.find((p) => p.rank === winner.rank);
+  const dedupe = (items: string[]): string[] => {
+    const seen = new Set<string>();
+    const out: string[] = [];
+    for (const raw of items) {
+      const clean = raw.trim();
+      const key = clean.toLowerCase();
+      if (!clean || seen.has(key)) continue;
+      seen.add(key);
+      out.push(clean);
+    }
+    return out;
+  };
+
+  const explicitOptions = dedupe(Array.isArray(prize?.options) ? prize.options : []);
+  if (explicitOptions.length >= 2) {
+    return explicitOptions;
+  }
+
+  const primaryTitle = (prize?.title || winner.prizeTitle || '').trim();
+  if (explicitOptions.length === 1) {
+    const combined = dedupe([primaryTitle, ...explicitOptions]);
+    if (combined.length >= 2) {
+      return combined;
+    }
+  }
+
+  if (/[|;]/.test(primaryTitle)) {
+    const split = dedupe(primaryTitle.split(/[|;]/));
+    if (split.length >= 2) {
+      return split;
+    }
+  }
+
+  return [];
+}
+
+export function hasRewardChoicesForWinner(
+  winner: Pick<MonthlyWinner, 'rank' | 'prizeTitle'>,
+  rewardSettings: RewardSettings | undefined
+): boolean {
+  return getRewardOptionsForWinner(winner, rewardSettings).length >= 2;
 }
 
 export function getActiveAnnouncedMonthKey(

@@ -3,9 +3,7 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
-  query,
   setDoc,
-  where,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
@@ -23,15 +21,20 @@ function clampStr(val: string | undefined, max: number): string {
   return String(val ?? '').slice(0, max);
 }
 
+function ensureMinStr(val: string | undefined, min: number, max: number, fallback: string): string {
+  const cleaned = clampStr(String(val ?? '').trim(), max);
+  return cleaned.length >= min ? cleaned : clampStr(fallback, max);
+}
+
 function sanitizeId(raw: string): string {
-  const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '-');
+  const clean = String(raw || '').replace(/[^a-zA-Z0-9_-]/g, '-');
   return (clean.length >= 2 ? clean : `id-${clean || Date.now()}`).slice(0, 128);
 }
 
 function buildProductPayload(product: Product): Record<string, unknown> {
   const payload: Record<string, unknown> = {
     id: sanitizeId(product.id),
-    name: clampStr(product.name.trim(), 120) || 'Menu',
+    name: ensureMinStr(product.name, 1, 120, 'Menu'),
     category: product.category === 'Minuman' ? 'Minuman' : 'Makanan',
     description: clampStr(product.description, 500),
     price: Math.max(0, Math.min(100000000, Number(product.price) || 0)),
@@ -52,20 +55,42 @@ function buildProductPayload(product: Product): Record<string, unknown> {
 }
 
 function buildOrderPayload(order: Order): Record<string, unknown> {
+  const safeItems =
+    Array.isArray(order.items) && order.items.length > 0
+      ? order.items.slice(0, 100)
+      : [
+          {
+            productId: 'item-1',
+            name: 'Pesanan',
+            category: 'Makanan',
+            quantity: 1,
+            price: Math.max(0, Number(order.totalAmount) || 0),
+            costPrice: Math.max(0, Number(order.totalCost) || 0),
+          },
+        ];
+
   const payload: Record<string, unknown> = {
     id: sanitizeId(order.id),
-    orderNumber: clampStr(order.orderNumber, 64),
-    customerName: clampStr(order.customerName.trim(), 100) || 'Pelanggan',
+    orderNumber: ensureMinStr(order.orderNumber, 4, 64, `KY-${Date.now()}`),
+    customerName: ensureMinStr(order.customerName, 2, 100, 'Pelanggan'),
     customerWhatsapp: clampStr(order.customerWhatsapp, 20),
     orderType: order.orderType === 'Antar ke Alamat' ? 'Antar ke Alamat' : 'Ambil di Tempat',
     deliveryAddress: clampStr(order.deliveryAddress, 300),
-    paymentMethod: order.paymentMethod,
+    paymentMethod:
+      order.paymentMethod === 'Tunai' || order.paymentMethod === 'Transfer'
+        ? order.paymentMethod
+        : 'QRIS',
     notes: clampStr(order.notes, 300),
-    items: order.items.slice(0, 100),
-    totalAmount: Math.max(0, Number(order.totalAmount) || 0),
-    totalCost: Math.max(0, Number(order.totalCost) || 0),
-    status: order.status,
-    source: order.source,
+    items: safeItems,
+    totalAmount: Math.max(0, Math.min(1000000000, Number(order.totalAmount) || 0)),
+    totalCost: Math.max(0, Math.min(1000000000, Number(order.totalCost) || 0)),
+    status:
+      order.status === 'Diproses' ||
+      order.status === 'Selesai' ||
+      order.status === 'Dibatalkan'
+        ? order.status
+        : 'Menunggu Konfirmasi',
+    source: order.source === 'Kasir' ? 'Kasir' : 'Online',
     createdAt: clampStr(order.createdAt || new Date().toISOString(), 64),
   };
   if (order.updatedAt) {
@@ -81,11 +106,12 @@ function buildOrderPayload(order: Order): Record<string, unknown> {
 }
 
 function buildCustomerPayload(customer: CustomerAccount): Record<string, unknown> {
+  const safePhone = ensureMinStr(customer.phone, 10, 20, '628000000000');
   const payload: Record<string, unknown> = {
     id: sanitizeId(customer.id),
-    name: clampStr(customer.name.trim(), 100),
-    address: clampStr(customer.address.trim(), 300),
-    phone: clampStr(customer.phone.trim(), 20),
+    name: ensureMinStr(customer.name, 2, 100, 'Pelanggan'),
+    address: ensureMinStr(customer.address, 5, 300, 'Alamat pelanggan'),
+    phone: safePhone,
     password: clampStr(customer.password, 128),
     createdAt: clampStr(customer.createdAt || new Date().toISOString(), 64),
   };
@@ -105,12 +131,15 @@ function buildCustomerPayload(customer: CustomerAccount): Record<string, unknown
 }
 
 function buildExpensePayload(expense: Expense): Record<string, unknown> {
+  const rawDate = String(expense.date || '').trim();
+  const safeDate =
+    rawDate.length === 10 ? rawDate : new Date().toISOString().slice(0, 10);
   const payload: Record<string, unknown> = {
     id: sanitizeId(expense.id),
-    title: clampStr(expense.title.trim(), 140),
-    category: clampStr(expense.category.trim(), 80),
-    amount: Math.max(0, Number(expense.amount) || 0),
-    date: clampStr(expense.date, 10),
+    title: ensureMinStr(expense.title, 2, 140, 'Pengeluaran'),
+    category: ensureMinStr(expense.category, 1, 80, 'Operasional'),
+    amount: Math.max(0, Math.min(1000000000, Number(expense.amount) || 0)),
+    date: safeDate,
   };
   if (expense.updatedAt) {
     payload.updatedAt = clampStr(expense.updatedAt, 64);
@@ -122,15 +151,18 @@ function buildExpensePayload(expense: Expense): Record<string, unknown> {
 }
 
 function buildRewardClaimPayload(claim: RewardClaim): Record<string, unknown> {
+  const rawMonth = String(claim.monthKey || '').trim();
+  const safeMonth =
+    rawMonth.length === 7 ? rawMonth : new Date().toISOString().slice(0, 7);
   const payload: Record<string, unknown> = {
     id: sanitizeId(claim.id),
-    monthKey: clampStr(claim.monthKey, 7),
+    monthKey: safeMonth,
     rank: Math.max(1, Math.min(20, Number(claim.rank) || 1)),
-    customerId: clampStr(claim.customerId, 128),
-    customerName: clampStr(claim.customerName, 100),
-    customerPhone: clampStr(claim.customerPhone, 20),
-    prizeTitle: clampStr(claim.prizeTitle, 160),
-    voucherCode: clampStr(claim.voucherCode, 40),
+    customerId: ensureMinStr(claim.customerId, 2, 128, 'cust'),
+    customerName: ensureMinStr(claim.customerName, 2, 100, 'Pemenang'),
+    customerPhone: ensureMinStr(claim.customerPhone, 10, 20, '628000000000'),
+    prizeTitle: ensureMinStr(claim.prizeTitle, 2, 160, 'Hadiah Reward'),
+    voucherCode: ensureMinStr(claim.voucherCode, 4, 40, 'KYS-REWARD'),
     claimedAt: clampStr(claim.claimedAt || new Date().toISOString(), 64),
   };
   if (claim.customerUid) {
@@ -161,6 +193,29 @@ function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> 
   return payload;
 }
 
+export async function saveTombstoneToCloud(entityId: string): Promise<void> {
+  const docId = sanitizeId(entityId);
+  const path = `tombstones/${docId}`;
+  try {
+    await setDoc(doc(db, 'tombstones', docId), {
+      id: docId,
+      deletedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function clearTombstoneFromCloud(entityId: string): Promise<void> {
+  const docId = sanitizeId(entityId);
+  const path = `tombstones/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'tombstones', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
 export async function saveProductToCloud(product: Product): Promise<void> {
   const docId = sanitizeId(product.id);
   const path = `products/${docId}`;
@@ -175,7 +230,13 @@ export async function deleteProductFromCloud(productId: string): Promise<void> {
   const docId = sanitizeId(productId);
   const path = `products/${docId}`;
   try {
-    await deleteDoc(doc(db, 'products', docId));
+    await Promise.all([
+      deleteDoc(doc(db, 'products', docId)),
+      setDoc(doc(db, 'tombstones', docId), {
+        id: docId,
+        deletedAt: new Date().toISOString(),
+      }),
+    ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -195,7 +256,13 @@ export async function deleteOrderFromCloud(orderId: string): Promise<void> {
   const docId = sanitizeId(orderId);
   const path = `orders/${docId}`;
   try {
-    await deleteDoc(doc(db, 'orders', docId));
+    await Promise.all([
+      deleteDoc(doc(db, 'orders', docId)),
+      setDoc(doc(db, 'tombstones', docId), {
+        id: docId,
+        deletedAt: new Date().toISOString(),
+      }),
+    ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -215,7 +282,13 @@ export async function deleteCustomerFromCloud(customerId: string): Promise<void>
   const docId = sanitizeId(customerId);
   const path = `customers/${docId}`;
   try {
-    await deleteDoc(doc(db, 'customers', docId));
+    await Promise.all([
+      deleteDoc(doc(db, 'customers', docId)),
+      setDoc(doc(db, 'tombstones', docId), {
+        id: docId,
+        deletedAt: new Date().toISOString(),
+      }),
+    ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -235,7 +308,13 @@ export async function deleteExpenseFromCloud(expenseId: string): Promise<void> {
   const docId = sanitizeId(expenseId);
   const path = `expenses/${docId}`;
   try {
-    await deleteDoc(doc(db, 'expenses', docId));
+    await Promise.all([
+      deleteDoc(doc(db, 'expenses', docId)),
+      setDoc(doc(db, 'tombstones', docId), {
+        id: docId,
+        deletedAt: new Date().toISOString(),
+      }),
+    ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -272,10 +351,10 @@ export async function syncLeaderboardToCloud(
         id,
         monthKey: clampStr(w.monthKey, 7),
         rank: w.rank,
-        customerName: clampStr(w.name, 100),
+        customerName: ensureMinStr(w.name, 2, 100, 'Pelanggan'),
         orderCount: Math.max(1, w.orderCount),
         totalSpent: Math.max(0, w.totalSpent),
-        prizeTitle: clampStr(w.prizeTitle, 160),
+        prizeTitle: ensureMinStr(w.prizeTitle, 2, 160, 'Hadiah Reward'),
         announced,
       });
     } catch (error) {
@@ -302,24 +381,76 @@ export async function pushAllLocalDataToCloud(data: {
   ]);
 }
 
-export function subscribePublicStorefront(callbacks: {
-  onProducts: (products: Product[], removedIds: string[]) => void;
-  onSettings: (settings: StoreSettings) => void;
+export async function resetCloudStoreCollections(params: {
+  productIds: string[];
+  orderIds: string[];
+  expenseIds: string[];
+  customerIds: string[];
+  rewardClaimIds: string[];
+  defaultSettings: StoreSettings;
+}): Promise<void> {
+  await saveSettingsToCloud(params.defaultSettings);
+  await Promise.all([
+    ...params.productIds.map((id) => deleteProductFromCloud(id)),
+    ...params.orderIds.map((id) => deleteOrderFromCloud(id)),
+    ...params.expenseIds.map((id) => deleteExpenseFromCloud(id)),
+    ...params.customerIds.map((id) => deleteCustomerFromCloud(id)),
+    ...params.rewardClaimIds.map(async (rawId) => {
+      const docId = sanitizeId(rawId);
+      const path = `reward_claims/${docId}`;
+      try {
+        await Promise.all([
+          deleteDoc(doc(db, 'reward_claims', docId)),
+          setDoc(doc(db, 'tombstones', docId), {
+            id: docId,
+            deletedAt: new Date().toISOString(),
+          }),
+        ]);
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, path);
+      }
+    }),
+  ]);
+}
+
+export function subscribeAllStoreCollections(callbacks: {
+  onProducts: (products: Product[], removedIds: string[], fromCache: boolean) => void;
+  onSettings: (settings: StoreSettings | null, fromCache: boolean) => void;
+  onOrders: (orders: Order[], removedIds: string[]) => void;
+  onCustomers: (customers: CustomerAccount[], removedIds: string[]) => void;
+  onExpenses: (expenses: Expense[], removedIds: string[]) => void;
+  onRewardClaims: (claims: RewardClaim[], removedIds: string[]) => void;
+  onTombstones: (deletedIds: string[]) => void;
   onSyncState?: (state: { hasSnapshot: boolean; fromCache: boolean }) => void;
   onError?: (err: Error) => void;
 }): Unsubscribe {
   let hasInitialProducts = false;
+  let hasInitialOrders = false;
+  let hasInitialCustomers = false;
+  let hasInitialExpenses = false;
+  let hasInitialClaims = false;
+
   let productsFromCache = true;
   let settingsFromCache = true;
+  let ordersFromCache = true;
+  let customersFromCache = true;
   let hasProductsSnap = false;
   let hasSettingsSnap = false;
+  let hasOrdersSnap = false;
+  let hasCustomersSnap = false;
 
   const emitSyncState = () => {
+    const anySnap =
+      hasProductsSnap || hasSettingsSnap || hasOrdersSnap || hasCustomersSnap;
+    const anyServerSnap =
+      (hasProductsSnap && !productsFromCache) ||
+      (hasSettingsSnap && !settingsFromCache) ||
+      (hasOrdersSnap && !ordersFromCache) ||
+      (hasCustomersSnap && !customersFromCache);
+
     callbacks.onSyncState?.({
-      hasSnapshot: hasProductsSnap || hasSettingsSnap,
-      fromCache:
-        (hasProductsSnap ? productsFromCache : true) &&
-        (hasSettingsSnap ? settingsFromCache : true),
+      hasSnapshot: anySnap,
+      fromCache: anySnap ? !anyServerSnap : true,
     });
   };
 
@@ -337,8 +468,11 @@ export function subscribePublicStorefront(callbacks: {
             .map((ch) => ch.doc.id)
         : [];
       hasInitialProducts = true;
-      const items = snap.docs.map((d) => d.data() as Product);
-      callbacks.onProducts(items, removedIds);
+      callbacks.onProducts(
+        snap.docs.map((d) => d.data() as Product),
+        removedIds,
+        snap.metadata.fromCache
+      );
     },
     (error) => {
       try {
@@ -356,9 +490,10 @@ export function subscribePublicStorefront(callbacks: {
       hasSettingsSnap = true;
       settingsFromCache = snap.metadata.fromCache;
       emitSyncState();
-      if (snap.exists()) {
-        callbacks.onSettings(snap.data() as StoreSettings);
-      }
+      callbacks.onSettings(
+        snap.exists() ? (snap.data() as StoreSettings) : null,
+        snap.metadata.fromCache
+      );
     },
     (error) => {
       try {
@@ -369,27 +504,13 @@ export function subscribePublicStorefront(callbacks: {
     }
   );
 
-  return () => {
-    unsubProducts();
-    unsubSettings();
-  };
-}
-
-export function subscribeAdminCloudCollections(callbacks: {
-  onOrders: (orders: Order[], removedIds: string[]) => void;
-  onCustomers: (customers: CustomerAccount[], removedIds: string[]) => void;
-  onExpenses: (expenses: Expense[], removedIds: string[]) => void;
-  onRewardClaims: (claims: RewardClaim[], removedIds: string[]) => void;
-  onError?: (err: Error) => void;
-}): Unsubscribe {
-  let hasInitialOrders = false;
-  let hasInitialCustomers = false;
-  let hasInitialExpenses = false;
-  let hasInitialClaims = false;
-
   const unsubOrders = onSnapshot(
     collection(db, 'orders'),
+    { includeMetadataChanges: true },
     (snap) => {
+      hasOrdersSnap = true;
+      ordersFromCache = snap.metadata.fromCache;
+      emitSyncState();
       const removedIds = hasInitialOrders
         ? snap
             .docChanges()
@@ -413,7 +534,11 @@ export function subscribeAdminCloudCollections(callbacks: {
 
   const unsubCustomers = onSnapshot(
     collection(db, 'customers'),
+    { includeMetadataChanges: true },
     (snap) => {
+      hasCustomersSnap = true;
+      customersFromCache = snap.metadata.fromCache;
+      emitSyncState();
       const removedIds = hasInitialCustomers
         ? snap
             .docChanges()
@@ -483,52 +608,32 @@ export function subscribeAdminCloudCollections(callbacks: {
     }
   );
 
+  const unsubTombstones = onSnapshot(
+    collection(db, 'tombstones'),
+    (snap) => {
+      const ids = snap.docs
+        .map((d) => (d.data() as { id?: string }).id || d.id)
+        .filter(Boolean);
+      if (ids.length > 0) {
+        callbacks.onTombstones(ids);
+      }
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'tombstones');
+      } catch (wrapped) {
+        callbacks.onError?.(wrapped as Error);
+      }
+    }
+  );
+
   return () => {
+    unsubProducts();
+    unsubSettings();
     unsubOrders();
     unsubCustomers();
     unsubExpenses();
     unsubClaims();
-  };
-}
-
-export function subscribeCustomerCloudCollections(
-  uid: string,
-  callbacks: {
-    onOrders: (orders: Order[]) => void;
-    onRewardClaims: (claims: RewardClaim[]) => void;
-    onError?: (err: Error) => void;
-  }
-): Unsubscribe {
-  const unsubOrders = onSnapshot(
-    query(collection(db, 'orders'), where('customerUid', '==', uid)),
-    (snap) => {
-      callbacks.onOrders(snap.docs.map((d) => d.data() as Order));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'orders');
-      } catch (wrapped) {
-        callbacks.onError?.(wrapped as Error);
-      }
-    }
-  );
-
-  const unsubClaims = onSnapshot(
-    query(collection(db, 'reward_claims'), where('customerUid', '==', uid)),
-    (snap) => {
-      callbacks.onRewardClaims(snap.docs.map((d) => d.data() as RewardClaim));
-    },
-    (error) => {
-      try {
-        handleFirestoreError(error, OperationType.LIST, 'reward_claims');
-      } catch (wrapped) {
-        callbacks.onError?.(wrapped as Error);
-      }
-    }
-  );
-
-  return () => {
-    unsubOrders();
-    unsubClaims();
+    unsubTombstones();
   };
 }

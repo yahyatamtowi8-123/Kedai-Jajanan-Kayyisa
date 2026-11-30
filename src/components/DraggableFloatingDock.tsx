@@ -310,7 +310,7 @@ export function DraggableFloatingDock({
         </div>
       )}
 
-      {/* Tombol Menu Bulat Mengambang (Tetap Diam Saat Halaman Digulir & Bisa Digeser ke Mana Pun) */}
+      {/* Tombol Menu Bulat Mengambang (Agak Transparan Saat Tidak Diklik agar Tidak Menutupi Objek) */}
       <button
         ref={buttonRef}
         type="button"
@@ -324,10 +324,12 @@ export function DraggableFloatingDock({
             ? { left: `${position.x}px`, top: `${position.y}px` }
             : { left: '50%', bottom: '16px', transform: 'translateX(-50%)' }
         }
-        className={`lg:hidden fixed z-50 w-14 h-14 rounded-full bg-gradient-to-br from-[#FF1493] to-[#EC4899] text-white border-2 border-white shadow-xl shadow-pink-500/35 flex items-center justify-center touch-none select-none transition-shadow ${
+        className={`lg:hidden fixed z-50 w-14 h-14 rounded-full text-white flex items-center justify-center touch-none select-none transition-all duration-200 ${
           isDragging
-            ? 'cursor-grabbing scale-105 ring-4 ring-[#FF1493]/30 shadow-2xl'
-            : 'cursor-grab hover:brightness-105'
+            ? 'opacity-100 bg-gradient-to-br from-[#FF1493] to-[#EC4899] border-2 border-white cursor-grabbing scale-105 ring-4 ring-[#FF1493]/30 shadow-2xl'
+            : isOpen
+            ? 'opacity-100 bg-gradient-to-br from-[#FF1493] to-[#EC4899] border-2 border-white cursor-pointer shadow-xl shadow-pink-500/35'
+            : 'opacity-55 hover:opacity-95 bg-[#FF1493]/60 backdrop-blur-sm border border-white/75 cursor-grab shadow-lg shadow-pink-500/20'
         }`}
       >
         {isOpen ? (
@@ -338,7 +340,7 @@ export function DraggableFloatingDock({
 
         {/* Badge jumlah item keranjang / pesanan pending */}
         {badgeCount > 0 && !isOpen && (
-          <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-slate-900 text-white text-[10px] font-mono font-bold flex items-center justify-center border border-white tabular-nums">
+          <span className="absolute -top-1 -right-1 min-w-5 h-5 px-1 rounded-full bg-slate-900/90 text-white text-[10px] font-mono font-bold flex items-center justify-center border border-white/90 tabular-nums">
             {badgeCount > 99 ? '99+' : badgeCount}
           </span>
         )}
@@ -347,7 +349,11 @@ export function DraggableFloatingDock({
         <span
           data-testid="floating-sync-indicator"
           aria-hidden="true"
-          className="absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full bg-white/95 border border-pink-200 shadow-xs flex items-center gap-1"
+          className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full border shadow-xs flex items-center gap-1 transition-colors ${
+            isOpen || isDragging
+              ? 'bg-white/95 border-pink-200'
+              : 'bg-white/75 border-pink-200/75'
+          }`}
         >
           <span
             className={`w-2 h-2 rounded-full ${getDotColorClass(

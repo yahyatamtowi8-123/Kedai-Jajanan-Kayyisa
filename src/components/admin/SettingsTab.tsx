@@ -14,11 +14,13 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Store,
   Upload,
+  X,
 } from 'lucide-react';
 import {
   DEFAULT_APPS_SCRIPT_URL,
@@ -132,6 +134,7 @@ export function SettingsTab({
   const [confirmResetAll, setConfirmResetAll] = useState(false);
   const [showScriptCode, setShowScriptCode] = useState(false);
   const [cloudBusy, setCloudBusy] = useState(false);
+  const [prizeOptionDrafts, setPrizeOptionDrafts] = useState<Record<number, string>>({});
 
   // Pastikan form selalu mengikuti sinkronisasi cloud terbaru saat mount/update
   useEffect(() => {
@@ -246,6 +249,34 @@ export function SettingsTab({
     setRewardForm((prev) => ({
       ...prev,
       prizes: prev.prizes.map((p) => (p.rank === rank ? { ...p, title } : p)),
+    }));
+  };
+
+  const handleAddPrizeOption = (rank: number) => {
+    const raw = (prizeOptionDrafts[rank] || '').trim();
+    if (!raw) return;
+    setRewardForm((prev) => ({
+      ...prev,
+      prizes: prev.prizes.map((p) => {
+        if (p.rank !== rank) return p;
+        const current = Array.isArray(p.options) ? p.options : [];
+        if (current.some((opt) => opt.toLowerCase() === raw.toLowerCase())) {
+          return p;
+        }
+        return { ...p, options: [...current, raw] };
+      }),
+    }));
+    setPrizeOptionDrafts((prev) => ({ ...prev, [rank]: '' }));
+  };
+
+  const handleRemovePrizeOption = (rank: number, optIndex: number) => {
+    setRewardForm((prev) => ({
+      ...prev,
+      prizes: prev.prizes.map((p) => {
+        if (p.rank !== rank) return p;
+        const nextOptions = (p.options || []).filter((_, idx) => idx !== optIndex);
+        return { ...p, options: nextOptions.length > 0 ? nextOptions : undefined };
+      }),
     }));
   };
 
@@ -858,28 +889,103 @@ export function SettingsTab({
           </div>
 
           <div className="space-y-2.5">
-            <p className="text-xs font-semibold text-slate-800">
-              Hadiah untuk Juara 1 s.d. {rewardForm.winnerCount}
-            </p>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {rewardForm.prizes.map((prize) => (
-                <div key={prize.rank}>
-                  <label
-                    htmlFor={`prize-rank-${prize.rank}`}
-                    className="block text-[11px] font-semibold text-pink-700 mb-1"
+            <div>
+              <p className="text-xs font-semibold text-slate-800">
+                Hadiah untuk Juara 1 s.d. {rewardForm.winnerCount}
+              </p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                Tambahkan 2 atau lebih pilihan hadiah pada juara tertentu jika ingin pemenang langsung diarahkan ke halaman pilih reward saat klaim.
+              </p>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {rewardForm.prizes.map((prize) => {
+                const options = Array.isArray(prize.options) ? prize.options : [];
+                return (
+                  <div
+                    key={prize.rank}
+                    className="rounded-2xl border border-pink-100 bg-[#FDF2F8]/40 p-3 space-y-2.5"
                   >
-                    Hadiah Juara {prize.rank}
-                  </label>
-                  <input
-                    id={`prize-rank-${prize.rank}`}
-                    type="text"
-                    required
-                    value={prize.title}
-                    onChange={(e) => handlePrizeTitleChange(prize.rank, e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs"
-                  />
-                </div>
-              ))}
+                    <div>
+                      <label
+                        htmlFor={`prize-rank-${prize.rank}`}
+                        className="block text-[11px] font-semibold text-pink-700 mb-1"
+                      >
+                        Judul Hadiah Juara {prize.rank}
+                      </label>
+                      <input
+                        id={`prize-rank-${prize.rank}`}
+                        type="text"
+                        required
+                        value={prize.title}
+                        onChange={(e) => handlePrizeTitleChange(prize.rank, e.target.value)}
+                        className="w-full px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                      />
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <label
+                        htmlFor={`prize-opt-input-${prize.rank}`}
+                        className="block text-[11px] font-medium text-slate-600"
+                      >
+                        Pilihan Hadiah Juara {prize.rank} (Opsional)
+                      </label>
+                      <div className="flex gap-1.5">
+                        <input
+                          id={`prize-opt-input-${prize.rank}`}
+                          type="text"
+                          value={prizeOptionDrafts[prize.rank] || ''}
+                          onChange={(e) =>
+                            setPrizeOptionDrafts((prev) => ({
+                              ...prev,
+                              [prize.rank]: e.target.value,
+                            }))
+                          }
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAddPrizeOption(prize.rank);
+                            }
+                          }}
+                          placeholder="Contoh: Paket Cireng Spesial"
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-white text-xs"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleAddPrizeOption(prize.rank)}
+                          aria-label={`Tambah pilihan reward juara ${prize.rank}`}
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white border border-pink-200 text-xs font-semibold text-pink-700 hover:bg-pink-50 shrink-0"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Tambah</span>
+                        </button>
+                      </div>
+
+                      {options.length > 0 && (
+                        <ul className="space-y-1 pt-1">
+                          {options.map((opt, optIdx) => (
+                            <li
+                              key={`${opt}-${optIdx}`}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-white border border-pink-100 text-xs"
+                            >
+                              <span className="truncate font-medium text-slate-800">
+                                {optIdx + 1}. {opt}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleRemovePrizeOption(prize.rank, optIdx)}
+                                aria-label={`Hapus pilihan ${opt}`}
+                                className="text-slate-400 hover:text-rose-600 shrink-0"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
 
@@ -964,57 +1070,52 @@ export function SettingsTab({
               <div className="space-y-0.5">
                 <p className="text-xs font-bold text-[#231521] flex items-center gap-1.5">
                   <Cloud className="w-4 h-4 text-pink-600" />
-                  <span>Firebase Firestore Cloud (Persistent Cache Aktif)</span>
+                  <span>Firebase Firestore Cloud (Auto-Sync Tanpa Login Google)</span>
                 </p>
                 <p className="text-xs text-slate-600">
-                  {firebaseUser ? (
+                  Seluruh produk, pesanan, akun pelanggan, keuangan, dan klaim reward tersinkron
+                  otomatis &amp; realtime lintas perangkat maupun Netlify tanpa perlu login akun Google.
+                  {firebaseUser && (
                     <>
-                      Terhubung permanen sebagai <strong>{firebaseUser.email}</strong>{' '}
-                      {isFirebaseAdmin ? (
-                        <span className="text-emerald-700 font-semibold">(Admin Cloud Aktif)</span>
-                      ) : (
-                        <span className="text-amber-700 font-semibold">(Akun Non-Admin)</span>
-                      )}
+                      {' '}
+                      <span className="text-emerald-700 font-semibold">
+                        (Terhubung juga ke Google: {firebaseUser.email}
+                        {isFirebaseAdmin ? ' · Admin' : ''})
+                      </span>
                     </>
-                  ) : (
-                    'Etalase & pengaturan publik tersinkron otomatis. Login Google Admin 1x untuk izin tulis cloud.'
                   )}
                 </p>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={cloudBusy}
+                  onClick={() => void handlePushFirebaseClick()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105 disabled:opacity-60"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Sinkronkan Semua ke Firebase</span>
+                </button>
                 {firebaseUser ? (
-                  <>
-                    {isFirebaseAdmin && (
-                      <button
-                        type="button"
-                        disabled={cloudBusy}
-                        onClick={() => void handlePushFirebaseClick()}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105 disabled:opacity-60"
-                      >
-                        <RefreshCw className="w-3.5 h-3.5" />
-                        <span>Sinkronkan Semua ke Firebase</span>
-                      </button>
-                    )}
-                    <button
-                      type="button"
-                      disabled={cloudBusy}
-                      onClick={() => void onFirebaseSignOut()}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
-                    >
-                      <LogOut className="w-3.5 h-3.5" />
-                      <span>Keluar Google</span>
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={() => void onFirebaseSignOut()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <LogOut className="w-3.5 h-3.5" />
+                    <span>Keluar Google</span>
+                  </button>
                 ) : (
                   <button
                     type="button"
                     disabled={cloudBusy}
                     onClick={() => void onFirebaseSignIn()}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-pink-50"
                   >
                     <LogIn className="w-3.5 h-3.5" />
-                    <span>Login Google (Firebase)</span>
+                    <span>Tautkan Akun Google (Opsional)</span>
                   </button>
                 )}
               </div>
@@ -1306,9 +1407,7 @@ export function SettingsTab({
                   beserta URL Web App (<code className="font-mono">/exec</code>) dari kolom di atas.
                 </li>
                 <li>
-                  Tambahkan domain Netlify Anda (mis.{' '}
-                  <code className="font-mono">kedai-kayyisa.netlify.app</code>) di{' '}
-                  <strong>Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains</strong>.
+                  Sinkronisasi <strong>Firebase Firestore</strong> langsung aktif otomatis di domain Netlify tanpa perlu login akun Google ulang pada setiap perangkat.
                 </li>
                 <li>
                   Buka menu <strong>Deploys &rarr; Trigger deploy &rarr; Clear cache and deploy site</strong>{' '}

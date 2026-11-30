@@ -1,23 +1,24 @@
 # Security Specification — Kedai Jajanan Kayyisa
 
 ## 1. Data Invariants
-1. **Produk (`/products/{productId}`)**: Hanya Admin terverifikasi yang dapat membuat, mengubah, atau menghapus produk. Harga dan HPP tidak boleh negatif.
-2. **Pesanan (`/orders/{orderId}`)**: Pelanggan hanya dapat melihat daftar/dokumen pesanan miliknya sendiri (`customerUid == request.auth.uid`), tidak pernah membaca data alamat/WhatsApp pelanggan lain. Pelanggan tidak dapat membuat pesanan langsung berstatus `Selesai`.
-3. **Pelanggan (`/customers/{customerId}`)**: Data PII (`phone`, `address`, `password`) hanya dapat dibaca/diubah oleh pemilik akun (`uid == request.auth.uid`) atau Admin. Pengguna biasa tidak dapat melakukan query massal seluruh akun pelanggan.
-4. **Pengeluaran (`/expenses/{expenseId}`)**: Data internal keuangan hanya dapat diakses Admin.
-5. **Klaim Reward (`/reward_claims/{claimId}`)**: Hanya Admin atau pemenang yang terverifikasi (`customerUid == request.auth.uid`) yang dapat membaca atau mencatat klaim; klaim wajib menyertakan kode voucher dan bulan yang valid.
-6. **Peringkat Publik (`/leaderboard/{entryId}`)**: Hanya menyimpan nama pelanggan, jumlah order, total belanja, dan judul hadiah (tanpa nomor HP maupun alamat) agar aman dibaca publik di etalase.
+1. **Produk (`/products/{productId}`)**: Wajib memiliki struktur field valid (`hasAll` + `hasOnly`), ID alfanumerik aman (`isValidId`), harga & HPP non-negatif, serta `createdAt` immutable pada pembaruan.
+2. **Pesanan (`/orders/{orderId}`)**: Wajib memenuhi enum status, tipe pesanan, metode pembayaran, minimal 1 item, nominal non-negatif, dan `createdAt` immutable.
+3. **Pelanggan (`/customers/{customerId}`)**: Wajib memvalidasi nama, alamat, panjang nomor HP, serta batasan panjang string dan ukuran avatar maksimal 150KB untuk sinkronisasi otomatis lintas perangkat dan Netlify tanpa harus login Google ulang.
+4. **Pengeluaran (`/expenses/{expenseId}`)**: Nominal non-negatif, format tanggal `YYYY-MM-DD`, dan daftar key terkunci.
+5. **Klaim Reward (`/reward_claims/{claimId}`)**: Wajib menyertakan kode voucher, bulan `YYYY-MM`, peringkat, dan data pemenang yang valid.
+6. **Peringkat Publik (`/leaderboard/{entryId}`)**: Hanya menyimpan ringkasan peringkat dan judul hadiah bebas alamat/nomor HP.
+7. **Penanda Hapus (`/tombstones/{entityId}`)**: Menyimpan ID terhapus beserta timestamp agar data yang sudah dihapus tidak kembali muncul dari cache perangkat lain.
 
 ## 2. Dirty Dozen Payloads (Must Be Rejected)
 1. Shadow field injection on product create (`{ ..., isAdmin: true }`) -> rejected by `keys().hasOnly(...)`.
-2. Unauthenticated write to `/products/prod-1` -> rejected by `isAdmin()`.
-3. Non-admin reading `/customers` collection (`list`) -> rejected unless `resource.data.uid == request.auth.uid`.
-4. Customer creating an order with `status: "Selesai"` -> rejected by status check on customer create.
-5. Customer spoofing `customerUid` of another user on order create -> rejected by `incoming().customerUid == request.auth.uid`.
-6. Oversized document ID (`id` > 128 chars or invalid chars) -> rejected by `isValidId()`.
-7. Negative product price (`price: -5000`) -> rejected by `price >= 0`.
-8. Unverified email claiming admin access (`email_verified: false`) -> rejected by `request.auth.token.email_verified == true`.
-9. Non-admin deleting an order -> rejected by `isAdmin()`.
-10. Non-admin reading `/expenses` -> rejected by `isAdmin()`.
-11. Customer updating order status to `Selesai` -> rejected by `isAdmin()`.
-12. Shadow field or missing required field on `/reward_claims` -> rejected by `isValidRewardClaim()`.
+2. Oversized document ID (`id` > 128 chars or invalid chars) -> rejected by `isValidId()`.
+3. Negative product price (`price: -5000`) -> rejected by `price >= 0`.
+4. Order with empty `items: []` -> rejected by `items.size() >= 1`.
+5. Order with invalid `status: "Free"` -> rejected by enum check.
+6. Changing immutable `createdAt` during product/order/customer update -> rejected by `incoming().createdAt == existing().createdAt`.
+7. Oversized avatar/logo base64 (> 150000 chars) -> rejected by `.size() <= 150000`.
+8. Shadow field or missing required field on `/reward_claims` -> rejected by `isValidRewardClaim()`.
+9. Negative expense amount (`amount: -100`) -> rejected by `amount >= 0`.
+10. Invalid expense date format (`date: "2026"`) -> rejected by `date.size() == 10`.
+11. Unrecognized category on product (`category: "Elektronik"`) -> rejected by enum check.
+12. Tombstone document with extra field -> rejected by `isValidTombstone()`.

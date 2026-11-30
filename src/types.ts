@@ -82,6 +82,7 @@ export interface Expense {
 export interface RewardPrize {
   rank: number;
   title: string;
+  options?: string[];
 }
 
 export interface RewardSettings {

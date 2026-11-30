@@ -29,7 +29,9 @@ import {
   generateRewardVoucherCode,
   generateUniqueUsername,
   getActiveAnnouncedMonthKey,
+  getRewardOptionsForWinner,
   getStorefrontRewardStatus,
+  hasRewardChoicesForWinner,
   isEndOfMonthWindow,
   isValidAppsScriptUrl,
   mergeRecordsPermanently,
@@ -520,5 +522,68 @@ test('filterByPeriod filters orders accurately by today, month, and custom range
     customOrders.map((o) => o.id),
     ['o2', 'o3']
   );
+});
+
+test('getRewardOptionsForWinner & hasRewardChoicesForWinner distinguish multi-choice rewards from fixed prizes', () => {
+  const rewardWithChoices = {
+    ...DEFAULT_REWARD_SETTINGS,
+    winnerCount: 3,
+    prizes: [
+      {
+        rank: 1,
+        title: 'Pilih Hadiah Juara 1',
+        options: ['Paket Cireng Spesial', 'Voucher Belanja Rp 50.000', 'Tumbler Pink Kayyisa'],
+      },
+      {
+        rank: 2,
+        title: 'Paket Camilan Favorit | Voucher Rp 25.000',
+      },
+      {
+        rank: 3,
+        title: 'Free Es Kopi Susu Kayyisa',
+      },
+    ],
+  };
+
+  assert.equal(
+    hasRewardChoicesForWinner({ rank: 1, prizeTitle: 'Pilih Hadiah Juara 1' }, rewardWithChoices),
+    true
+  );
+  assert.deepEqual(
+    getRewardOptionsForWinner({ rank: 1, prizeTitle: 'Pilih Hadiah Juara 1' }, rewardWithChoices),
+    ['Paket Cireng Spesial', 'Voucher Belanja Rp 50.000', 'Tumbler Pink Kayyisa']
+  );
+
+  assert.equal(
+    hasRewardChoicesForWinner(
+      { rank: 2, prizeTitle: 'Paket Camilan Favorit | Voucher Rp 25.000' },
+      rewardWithChoices
+    ),
+    true
+  );
+  assert.deepEqual(
+    getRewardOptionsForWinner(
+      { rank: 2, prizeTitle: 'Paket Camilan Favorit | Voucher Rp 25.000' },
+      rewardWithChoices
+    ),
+    ['Paket Camilan Favorit', 'Voucher Rp 25.000']
+  );
+
+  assert.equal(
+    hasRewardChoicesForWinner({ rank: 3, prizeTitle: 'Free Es Kopi Susu Kayyisa' }, rewardWithChoices),
+    false
+  );
+  assert.deepEqual(
+    getRewardOptionsForWinner({ rank: 3, prizeTitle: 'Free Es Kopi Susu Kayyisa' }, rewardWithChoices),
+    []
+  );
+
+  const synced = syncRewardPrizesCount(rewardWithChoices.prizes, 4);
+  assert.equal(synced.length, 4);
+  assert.deepEqual(synced[0].options, [
+    'Paket Cireng Spesial',
+    'Voucher Belanja Rp 50.000',
+    'Tumbler Pink Kayyisa',
+  ]);
 });
 

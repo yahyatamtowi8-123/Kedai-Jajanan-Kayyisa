@@ -7,6 +7,7 @@ import { CustomerAccountView } from './components/CustomerAccountView';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import { OpeningAnimation } from './components/OpeningAnimation';
 import { ReceiptModal } from './components/ReceiptModal';
+import { RewardSelectionView } from './components/RewardSelectionView';
 import { StorefrontView } from './components/StorefrontView';
 import { AdminLayout, type AdminTabId } from './components/admin/AdminLayout';
 import { DEFAULT_REWARD_SETTINGS, DEFAULT_SPREADSHEET_CONFIG } from './data/seed';
@@ -47,9 +48,12 @@ import {
   buildWhatsAppUrl,
   calculateCartTotals,
   canCustomerClaimWinnerReward,
+  doesCustomerMatchWinner,
+  findRewardClaimForWinner,
   generateEntityId,
   generateOrderNumber,
   generateRewardVoucherCode,
+  getRewardOptionsForWinner,
   getStorefrontRewardStatus,
   isValidAppsScriptUrl,
   mergeRecordsPermanently,
@@ -62,15 +66,14 @@ import {
   deleteOrderFromCloud,
   deleteProductFromCloud,
   pushAllLocalDataToCloud,
+  resetCloudStoreCollections,
   saveCustomerToCloud,
   saveExpenseToCloud,
   saveOrderToCloud,
   saveProductToCloud,
   saveRewardClaimToCloud,
   saveSettingsToCloud,
-  subscribeAdminCloudCollections,
-  subscribeCustomerCloudCollections,
-  subscribePublicStorefront,
+  subscribeAllStoreCollections,
   syncLeaderboardToCloud,
 } from './utils/firebaseSync';
 import { normalizeWhatsAppNumber } from './utils/format';
@@ -108,8 +111,23 @@ import {
   playOrderNotificationSound,
   warmUpKayyisaVoice,
 } from './utils/voice';
+import {
+  enterFullscreenSafe,
+  hasAttemptedFirstAccessFullscreen,
+  isCurrentlyFullscreen,
+  markFirstAccessFullscreenAttempted,
+  shouldAttemptAutoFullscreen,
+  toggleFullscreenSafe,
+  updateFullscreenDebugState,
+} from './utils/fullscreen';
 
-type ViewMode = 'opening' | 'auth' | 'storefront' | 'customer-account' | 'admin';
+type ViewMode =
+  | 'opening'
+  | 'auth'
+  | 'storefront'
+  | 'customer-account'
+  | 'reward-selection'
+  | 'admin';
 
 function shouldAutostart(): boolean {
   try {
@@ -217,6 +235,7 @@ export default function App() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [latestOnlineOrder, setLatestOnlineOrder] = useState<Order | null>(null);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
+  const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isCurrentlyFullscreen());
 
   const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -247,14 +266,16 @@ export default function App() {
   const welcomePendingGestureRef = useRef(false);
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const mountTimestampRef = useRef<number>(Date.now());
+  const hasAttemptedAutoFullscreenRef = useRef<boolean>(
+    hasAttemptedFirstAccessFullscreen()
+  );
+  const userExitedFullscreenRef = useRef<boolean>(false);
 
   const isFirebaseAdmin = Boolean(
     firebaseUser?.email &&
       firebaseUser.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
       firebaseUser.emailVerified
   );
-  const isFirebaseAdminRef = useRef(isFirebaseAdmin);
-  isFirebaseAdminRef.current = isFirebaseAdmin;
 
   const loggedInCustomer = useMemo(
     () => customers.find((c) => c.id === customerSessionId) || null,
@@ -264,6 +285,33 @@ export default function App() {
   const rewardStatus = useMemo(
     () => getStorefrontRewardStatus(orders, settings.rewardSettings),
     [orders, settings.rewardSettings]
+  );
+
+  const loggedInWinner = useMemo(() => {
+    if (!loggedInCustomer || !rewardStatus.isOfficial) return null;
+    return (
+      rewardStatus.winners.find((w) => doesCustomerMatchWinner(loggedInCustomer, w)) || null
+    );
+  }, [loggedInCustomer, rewardStatus]);
+
+  const loggedInWinnerOptions = useMemo(
+    () =>
+      loggedInWinner
+        ? getRewardOptionsForWinner(loggedInWinner, settings.rewardSettings)
+        : [],
+    [loggedInWinner, settings.rewardSettings]
+  );
+
+  const loggedInWinnerClaim = useMemo(
+    () =>
+      loggedInWinner
+        ? findRewardClaimForWinner(
+            rewardClaims,
+            loggedInWinner.monthKey,
+            loggedInWinner.rank
+          )
+        : undefined,
+    [loggedInWinner, rewardClaims]
   );
 
   // Ref snapshot terbaru untuk keperluan auto-sync Spreadsheet & Firestore
@@ -288,6 +336,85 @@ export default function App() {
 
   useEffect(() => {
     warmUpKayyisaVoice();
+  }, []);
+
+  // Pantau perubahan mode layar penuh & terapkan layar penuh otomatis pada akses pertama
+  useEffect(() => {
+    let active = true;
+    const syncFsState = () => {
+      const current = isCurrentlyFullscreen();
+      setIsFullscreen(current);
+      updateFullscreenDebugState({ isFullscreen: current });
+    };
+
+    document.addEventListener('fullscreenchange', syncFsState);
+    document.addEventListener('webkitfullscreenchange', syncFsState);
+
+    let cleanupGesture: (() => void) | undefined;
+
+    if (
+      shouldAttemptAutoFullscreen({
+        hasTriedInitial: hasAttemptedAutoFullscreenRef.current,
+        hasUserExited: userExitedFullscreenRef.current,
+        isAlreadyFullscreen: isCurrentlyFullscreen(),
+      })
+    ) {
+      hasAttemptedAutoFullscreenRef.current = true;
+      markFirstAccessFullscreenAttempted();
+
+      const runFirstAccessFullscreen = async () => {
+        const ok = await enterFullscreenSafe();
+        if (!active) return false;
+        const prevCount = window.__kayyisaFullscreenState?.autoTriedCount ?? 0;
+        updateFullscreenDebugState({
+          autoTriedCount: prevCount + 1,
+          lastAutoResult: ok,
+          isFullscreen: isCurrentlyFullscreen(),
+        });
+        setIsFullscreen(isCurrentlyFullscreen());
+        return ok;
+      };
+
+      void runFirstAccessFullscreen().then((enteredImmediately) => {
+        if (!active || enteredImmediately || userExitedFullscreenRef.current) return;
+
+        // Browser modern sering mewajibkan gestur pengguna pertama untuk requestFullscreen:
+        // aktifkan otomatis saat interaksi pertama (baik admin maupun pelanggan).
+        const onFirstGesture = () => {
+          window.removeEventListener('pointerdown', onFirstGesture, true);
+          window.removeEventListener('keydown', onFirstGesture, true);
+          if (!active || userExitedFullscreenRef.current || isCurrentlyFullscreen()) return;
+          void runFirstAccessFullscreen();
+        };
+
+        window.addEventListener('pointerdown', onFirstGesture, true);
+        window.addEventListener('keydown', onFirstGesture, true);
+        cleanupGesture = () => {
+          window.removeEventListener('pointerdown', onFirstGesture, true);
+          window.removeEventListener('keydown', onFirstGesture, true);
+        };
+      });
+    }
+
+    return () => {
+      active = false;
+      cleanupGesture?.();
+      document.removeEventListener('fullscreenchange', syncFsState);
+      document.removeEventListener('webkitfullscreenchange', syncFsState);
+    };
+  }, []);
+
+  const handleToggleFullscreen = useCallback(() => {
+    if (isCurrentlyFullscreen()) {
+      userExitedFullscreenRef.current = true;
+    } else {
+      userExitedFullscreenRef.current = false;
+      hasAttemptedAutoFullscreenRef.current = true;
+      markFirstAccessFullscreenAttempted();
+    }
+    void toggleFullscreenSafe().then((nextActive) => {
+      setIsFullscreen(nextActive);
+    });
   }, []);
 
   // Pantau status koneksi internet browser secara realtime (Online/Offline)
@@ -412,22 +539,183 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Langganan koleksi publik Firestore (produk & pengaturan) dengan merge permanen & pantau status sinkronisasi
+  // Langganan realtime seluruh koleksi Firestore otomatis sejak aplikasi dibuka
+  // (berjalan di Netlify & seluruh perangkat tanpa mewajibkan login Google ulang)
   useEffect(() => {
-    const unsub = subscribePublicStorefront({
-      onProducts: (cloudProducts, removedIds) => {
+    let reconciledLocalOnBoot = false;
+    let latestCloudState: {
+      products?: Product[];
+      orders?: Order[];
+      customers?: CustomerAccount[];
+      expenses?: Expense[];
+      rewardClaims?: RewardClaim[];
+      settings?: StoreSettings | null;
+    } = {};
+
+    const reconcilePendingLocalRecords = () => {
+      if (reconciledLocalOnBoot) return;
+      reconciledLocalOnBoot = true;
+      const snap = latestDataRef.current;
+      const deletedSet = new Set(loadDeletedIds());
+
+      const findNewerOrMissing = <T extends { id: string; updatedAt?: string }>(
+        localList: T[],
+        cloudList: T[] = []
+      ): T[] => {
+        const cloudMap = new Map(cloudList.map((item) => [item.id, item]));
+        return localList.filter((loc) => {
+          if (!loc?.id || deletedSet.has(loc.id)) return false;
+          const rem = cloudMap.get(loc.id);
+          if (!rem) return true;
+          return Boolean(loc.updatedAt && (!rem.updatedAt || loc.updatedAt > rem.updatedAt));
+        });
+      };
+
+      const pendingProducts = findNewerOrMissing(snap.products, latestCloudState.products);
+      const pendingOrders = findNewerOrMissing(snap.orders, latestCloudState.orders);
+      const pendingCustomers = findNewerOrMissing(snap.customers, latestCloudState.customers);
+      const pendingExpenses = findNewerOrMissing(snap.expenses, latestCloudState.expenses);
+      const pendingClaims = findNewerOrMissing(
+        snap.rewardClaims.map((c) => ({ ...c, updatedAt: c.claimedAt })),
+        latestCloudState.rewardClaims?.map((c) => ({ ...c, updatedAt: c.claimedAt }))
+      );
+
+      const cloudSettings = latestCloudState.settings;
+      const shouldPushSettings =
+        cloudSettings === null ||
+        Boolean(
+          snap.settings.updatedAt &&
+            (!cloudSettings?.updatedAt || snap.settings.updatedAt > cloudSettings.updatedAt)
+        );
+
+      if (shouldPushSettings) {
+        void saveSettingsToCloud(snap.settings).catch((err) =>
+          console.warn('Boot settings cloud sync warning:', err)
+        );
+      }
+      pendingProducts.forEach((p) => {
+        void saveProductToCloud(p).catch((err) =>
+          console.warn('Boot product cloud sync warning:', err)
+        );
+      });
+      pendingOrders.forEach((o) => {
+        void saveOrderToCloud(o).catch((err) =>
+          console.warn('Boot order cloud sync warning:', err)
+        );
+      });
+      pendingCustomers.forEach((c) => {
+        void saveCustomerToCloud(c).catch((err) =>
+          console.warn('Boot customer cloud sync warning:', err)
+        );
+      });
+      pendingExpenses.forEach((e) => {
+        void saveExpenseToCloud(e).catch((err) =>
+          console.warn('Boot expense cloud sync warning:', err)
+        );
+      });
+      pendingClaims.forEach((r) => {
+        void saveRewardClaimToCloud(r).catch((err) =>
+          console.warn('Boot reward claim cloud sync warning:', err)
+        );
+      });
+    };
+
+    const unsub = subscribeAllStoreCollections({
+      onProducts: (cloudProducts, removedIds, fromCache) => {
+        latestCloudState.products = cloudProducts;
         const deletedIds = mergeDeletedIds(removedIds);
         setProducts((prev) => {
           const merged = mergeRecordsPermanently(prev, cloudProducts, deletedIds);
           saveProducts(merged);
           return merged;
         });
+        if (!fromCache && !firebaseBootSyncedRef.current) {
+          firebaseBootSyncedRef.current = true;
+          window.setTimeout(reconcilePendingLocalRecords, 250);
+        }
       },
-      onSettings: (cloudSettings) => {
-        setSettings((prev) => {
-          const merged = mergeSettingsSafely(prev, cloudSettings);
-          saveSettings(merged);
+      onSettings: (cloudSettings, fromCache) => {
+        latestCloudState.settings = cloudSettings;
+        if (cloudSettings) {
+          setSettings((prev) => {
+            const merged = mergeSettingsSafely(prev, cloudSettings);
+            saveSettings(merged);
+            return merged;
+          });
+        }
+        if (!fromCache && !firebaseBootSyncedRef.current) {
+          firebaseBootSyncedRef.current = true;
+          window.setTimeout(reconcilePendingLocalRecords, 250);
+        }
+      },
+      onOrders: (cloudOrders, removedIds) => {
+        latestCloudState.orders = cloudOrders;
+        const deletedIds = mergeDeletedIds(removedIds);
+        setOrders((prev) => {
+          const merged = mergeRecordsPermanently(prev, cloudOrders, deletedIds).sort((a, b) =>
+            b.createdAt > a.createdAt ? 1 : -1
+          );
+          saveOrders(merged);
           return merged;
+        });
+      },
+      onCustomers: (cloudCustomers, removedIds) => {
+        latestCloudState.customers = cloudCustomers;
+        const deletedIds = mergeDeletedIds(removedIds);
+        setCustomers((prev) => {
+          const merged = normalizeCustomerUsernames(
+            mergeRecordsPermanently(prev, cloudCustomers, deletedIds),
+            [latestDataRef.current.credentials.username || 'admin']
+          );
+          saveCustomers(merged);
+          return merged;
+        });
+      },
+      onExpenses: (cloudExpenses, removedIds) => {
+        latestCloudState.expenses = cloudExpenses;
+        const deletedIds = mergeDeletedIds(removedIds);
+        setExpenses((prev) => {
+          const merged = mergeRecordsPermanently(prev, cloudExpenses, deletedIds);
+          saveExpenses(merged);
+          return merged;
+        });
+      },
+      onRewardClaims: (cloudClaims, removedIds) => {
+        latestCloudState.rewardClaims = cloudClaims;
+        const deletedIds = mergeDeletedIds(removedIds);
+        setRewardClaims((prev) => {
+          const merged = mergeRecordsPermanently(prev, cloudClaims, deletedIds);
+          saveRewardClaims(merged);
+          return merged;
+        });
+      },
+      onTombstones: (tombstoneIds) => {
+        const deletedIds = mergeDeletedIds(tombstoneIds);
+        const deletedSet = new Set(deletedIds);
+        setProducts((prev) => {
+          const next = prev.filter((item) => !deletedSet.has(item.id));
+          if (next.length !== prev.length) saveProducts(next);
+          return next.length !== prev.length ? next : prev;
+        });
+        setOrders((prev) => {
+          const next = prev.filter((item) => !deletedSet.has(item.id));
+          if (next.length !== prev.length) saveOrders(next);
+          return next.length !== prev.length ? next : prev;
+        });
+        setCustomers((prev) => {
+          const next = prev.filter((item) => !deletedSet.has(item.id));
+          if (next.length !== prev.length) saveCustomers(next);
+          return next.length !== prev.length ? next : prev;
+        });
+        setExpenses((prev) => {
+          const next = prev.filter((item) => !deletedSet.has(item.id));
+          if (next.length !== prev.length) saveExpenses(next);
+          return next.length !== prev.length ? next : prev;
+        });
+        setRewardClaims((prev) => {
+          const next = prev.filter((item) => !deletedSet.has(item.id));
+          if (next.length !== prev.length) saveRewardClaims(next);
+          return next.length !== prev.length ? next : prev;
         });
       },
       onSyncState: ({ hasSnapshot, fromCache }) => {
@@ -438,7 +726,7 @@ export default function App() {
         });
       },
       onError: (err) => {
-        console.warn('Public Firestore listener warning:', err.message);
+        console.warn('Firestore realtime listener warning:', err.message);
         setFirebaseSyncMeta((prev) => ({
           ...prev,
           error: err.message || 'Gagal terhubung ke Firebase',
@@ -448,122 +736,15 @@ export default function App() {
     return () => unsub();
   }, []);
 
-  // Langganan koleksi admin atau pelanggan saat Firebase Auth aktif
+  // Sinkronkan papan peringkat publik ke Firebase secara otomatis
   useEffect(() => {
-    if (!firebaseUser) return;
-
-    if (isFirebaseAdmin) {
-      const unsub = subscribeAdminCloudCollections({
-        onOrders: (cloudOrders, removedIds) => {
-          const deletedIds = mergeDeletedIds(removedIds);
-          setOrders((prev) => {
-            const merged = mergeRecordsPermanently(
-              prev,
-              cloudOrders,
-              deletedIds
-            ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
-            saveOrders(merged);
-            return merged;
-          });
-        },
-        onCustomers: (cloudCustomers, removedIds) => {
-          const deletedIds = mergeDeletedIds(removedIds);
-          setCustomers((prev) => {
-            const merged = normalizeCustomerUsernames(
-              mergeRecordsPermanently(prev, cloudCustomers, deletedIds),
-              [latestDataRef.current.credentials.username || 'admin']
-            );
-            saveCustomers(merged);
-            return merged;
-          });
-        },
-        onExpenses: (cloudExpenses, removedIds) => {
-          const deletedIds = mergeDeletedIds(removedIds);
-          setExpenses((prev) => {
-            const merged = mergeRecordsPermanently(
-              prev,
-              cloudExpenses,
-              deletedIds
-            );
-            saveExpenses(merged);
-            return merged;
-          });
-        },
-        onRewardClaims: (cloudClaims, removedIds) => {
-          const deletedIds = mergeDeletedIds(removedIds);
-          setRewardClaims((prev) => {
-            const merged = mergeRecordsPermanently(
-              prev,
-              cloudClaims,
-              deletedIds
-            );
-            saveRewardClaims(merged);
-            return merged;
-          });
-        },
-        onError: (err) => {
-          console.warn('Admin Firestore listener warning:', err.message);
-        },
-      });
-      return () => unsub();
-    }
-
-    const unsubCustomer = subscribeCustomerCloudCollections(firebaseUser.uid, {
-      onOrders: (cloudOrders) => {
-        const deletedIds = loadDeletedIds();
-        setOrders((prev) => {
-          const merged = mergeRecordsPermanently(
-            prev,
-            cloudOrders,
-            deletedIds
-          ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
-          saveOrders(merged);
-          return merged;
-        });
-      },
-      onRewardClaims: (cloudClaims) => {
-        const deletedIds = loadDeletedIds();
-        setRewardClaims((prev) => {
-          const merged = mergeRecordsPermanently(
-            prev,
-            cloudClaims,
-            deletedIds
-          );
-          saveRewardClaims(merged);
-          return merged;
-        });
-      },
-      onError: (err) => {
-        console.warn('Customer Firestore listener warning:', err.message);
-      },
-    });
-    return () => unsubCustomer();
-  }, [firebaseUser, isFirebaseAdmin]);
-
-  // Otomatis cerminkan data lokal/Spreadsheet ke Firebase saat Admin Cloud aktif
-  useEffect(() => {
-    if (!isFirebaseAdmin || firebaseBootSyncedRef.current) return;
-    firebaseBootSyncedRef.current = true;
-    const snap = latestDataRef.current;
-    void pushAllLocalDataToCloud({
-      products: snap.products,
-      orders: snap.orders,
-      expenses: snap.expenses,
-      customers: snap.customers,
-      rewardClaims: snap.rewardClaims,
-      settings: snap.settings,
-    }).catch((err) => console.warn('Auto Firebase mirror warning:', err));
-  }, [isFirebaseAdmin]);
-
-  // Sinkronkan papan peringkat publik jika Admin Firebase sedang login
-  useEffect(() => {
-    if (!isFirebaseAdmin || !rewardStatus.monthKey || rewardStatus.winners.length === 0) {
+    if (!rewardStatus.monthKey || rewardStatus.winners.length === 0) {
       return;
     }
     void syncLeaderboardToCloud(rewardStatus.winners, rewardStatus.isOfficial).catch((err) => {
       console.warn('Leaderboard sync warning:', err);
     });
-  }, [isFirebaseAdmin, rewardStatus]);
+  }, [rewardStatus]);
 
   const handlePullFromSpreadsheet = useCallback(
     async (appsScriptUrl: string): Promise<{ ok: boolean; message: string }> => {
@@ -659,8 +840,8 @@ export default function App() {
           setSettings(nextSettings);
         }
 
-        // Jika Admin Firebase Cloud aktif & ada pembaruan baru dari perangkat lain via Spreadsheet,
-        // langsung cerminkan otomatis ke Firebase Firestore tanpa sinkronisasi manual.
+        // Jika ada pembaruan baru dari perangkat lain via Spreadsheet,
+        // langsung cerminkan otomatis ke Firebase Firestore tanpa perlu login Google.
         const remoteHadFreshData =
           (hasRemoteProducts && hasIncomingUpdates(snap.products, remote.products!, deletedSet)) ||
           (hasRemoteOrders && hasIncomingUpdates(snap.orders, remote.orders!, deletedSet)) ||
@@ -668,7 +849,7 @@ export default function App() {
           (hasRemoteExpenses && hasIncomingUpdates(snap.expenses, remote.expenses!, deletedSet)) ||
           (hasRemoteClaims && hasIncomingUpdates(snap.rewardClaims, remote.rewardClaims!, deletedSet));
 
-        if (isFirebaseAdminRef.current && remoteHadFreshData) {
+        if (remoteHadFreshData) {
           void pushAllLocalDataToCloud({
             products: nextProducts,
             orders: nextOrders,
@@ -914,11 +1095,9 @@ export default function App() {
     setOrders(nextOrders);
     saveOrders(nextOrders);
 
-    if (firebaseUser) {
-      void saveOrderToCloud(newOrder).catch((err) =>
-        console.warn('Cloud order save warning:', err)
-      );
-    }
+    void saveOrderToCloud(newOrder).catch((err) =>
+      console.warn('Cloud order save warning:', err)
+    );
     triggerAutoSpreadsheetSync({ orders: nextOrders });
 
     setCart([]);
@@ -972,11 +1151,9 @@ export default function App() {
     setCustomers(nextCustomers);
     saveCustomers(nextCustomers);
 
-    if (firebaseUser) {
-      void saveCustomerToCloud(customerWithUid).catch((err) =>
-        console.warn('Cloud customer save warning:', err)
-      );
-    }
+    void saveCustomerToCloud(customerWithUid).catch((err) =>
+      console.warn('Cloud customer save warning:', err)
+    );
     triggerAutoSpreadsheetSync({ customers: nextCustomers });
 
     runWithLoading('Menyimpan pendaftaran akun...', () => {
@@ -996,11 +1173,9 @@ export default function App() {
     setCustomers(nextCustomers);
     saveCustomers(nextCustomers);
 
-    if (firebaseUser) {
-      void saveCustomerToCloud(stamped).catch((err) =>
-        console.warn('Cloud profile update warning:', err)
-      );
-    }
+    void saveCustomerToCloud(stamped).catch((err) =>
+      console.warn('Cloud profile update warning:', err)
+    );
     triggerAutoSpreadsheetSync({ customers: nextCustomers });
   };
 
@@ -1014,7 +1189,7 @@ export default function App() {
     saveCustomers(nextCustomers);
 
     const updatedCustomer = nextCustomers.find((c) => c.id === customerId);
-    if (firebaseUser && updatedCustomer) {
+    if (updatedCustomer) {
       void saveCustomerToCloud(updatedCustomer).catch((err) =>
         console.warn('Cloud password reset warning:', err)
       );
@@ -1032,15 +1207,13 @@ export default function App() {
       setCustomerSessionId(null);
       saveCustomerSessionId(null);
     }
-    if (isFirebaseAdmin) {
-      void deleteCustomerFromCloud(customerId).catch((err) =>
-        console.warn('Cloud customer delete warning:', err)
-      );
-    }
+    void deleteCustomerFromCloud(customerId).catch((err) =>
+      console.warn('Cloud customer delete warning:', err)
+    );
     triggerAutoSpreadsheetSync({ customers: nextCustomers });
   };
 
-  const handleClaimReward = (winner: MonthlyWinner) => {
+  const handleClaimReward = (winner: MonthlyWinner, chosenPrizeTitle?: string) => {
     const check = canCustomerClaimWinnerReward({
       customer: loggedInCustomer,
       winner,
@@ -1050,6 +1223,14 @@ export default function App() {
     });
     if (!check.allowed || !loggedInCustomer) return;
 
+    const options = getRewardOptionsForWinner(winner, settings.rewardSettings);
+    const resolvedPrizeTitle =
+      options.length >= 2
+        ? options.includes((chosenPrizeTitle || '').trim())
+          ? chosenPrizeTitle!.trim()
+          : options[0]
+        : (chosenPrizeTitle || '').trim() || winner.prizeTitle;
+
     const newClaim: RewardClaim = {
       id: generateEntityId('claim'),
       monthKey: winner.monthKey,
@@ -1058,7 +1239,7 @@ export default function App() {
       customerUid: firebaseUser?.uid,
       customerName: loggedInCustomer.name,
       customerPhone: loggedInCustomer.phone,
-      prizeTitle: winner.prizeTitle,
+      prizeTitle: resolvedPrizeTitle,
       voucherCode: generateRewardVoucherCode(
         winner.monthKey,
         winner.rank,
@@ -1072,11 +1253,9 @@ export default function App() {
     setRewardClaims(nextClaims);
     saveRewardClaims(nextClaims);
 
-    if (firebaseUser) {
-      void saveRewardClaimToCloud(newClaim).catch((err) =>
-        console.warn('Cloud reward claim warning:', err)
-      );
-    }
+    void saveRewardClaimToCloud(newClaim).catch((err) =>
+      console.warn('Cloud reward claim warning:', err)
+    );
     triggerAutoSpreadsheetSync({ rewardClaims: nextClaims });
   };
 
@@ -1100,7 +1279,7 @@ export default function App() {
     const now = new Date().toISOString();
     const enrichedOrder: Order = {
       ...newOrder,
-      ...(isFirebaseAdmin && firebaseUser
+      ...(firebaseUser
         ? { customerUid: newOrder.customerUid || firebaseUser.uid }
         : {}),
       updatedAt: newOrder.updatedAt || now,
@@ -1110,11 +1289,9 @@ export default function App() {
     setOrders(nextOrders);
     saveOrders(nextOrders);
 
-    if (isFirebaseAdmin) {
-      void saveOrderToCloud(enrichedOrder).catch((err) =>
-        console.warn('Cloud POS order warning:', err)
-      );
-    }
+    void saveOrderToCloud(enrichedOrder).catch((err) =>
+      console.warn('Cloud POS order warning:', err)
+    );
     triggerAutoSpreadsheetSync({ orders: nextOrders });
   };
 
@@ -1128,7 +1305,7 @@ export default function App() {
     saveOrders(nextOrders);
 
     const updatedOrder = nextOrders.find((o) => o.id === orderId);
-    if (isFirebaseAdmin && updatedOrder) {
+    if (updatedOrder) {
       void saveOrderToCloud(updatedOrder).catch((err) =>
         console.warn('Cloud order status warning:', err)
       );
@@ -1143,11 +1320,9 @@ export default function App() {
     setOrders(nextOrders);
     saveOrders(nextOrders);
 
-    if (isFirebaseAdmin) {
-      void deleteOrderFromCloud(orderId).catch((err) =>
-        console.warn('Cloud order delete warning:', err)
-      );
-    }
+    void deleteOrderFromCloud(orderId).catch((err) =>
+      console.warn('Cloud order delete warning:', err)
+    );
     triggerAutoSpreadsheetSync({ orders: nextOrders });
   };
 
@@ -1164,11 +1339,9 @@ export default function App() {
     setProducts(nextProducts);
     saveProducts(nextProducts);
 
-    if (isFirebaseAdmin) {
-      void saveProductToCloud(stamped).catch((err) =>
-        console.warn('Cloud product save warning:', err)
-      );
-    }
+    void saveProductToCloud(stamped).catch((err) =>
+      console.warn('Cloud product save warning:', err)
+    );
     triggerAutoSpreadsheetSync({ products: nextProducts });
   };
 
@@ -1185,11 +1358,9 @@ export default function App() {
     setProducts(nextProducts);
     saveProducts(nextProducts);
 
-    if (isFirebaseAdmin) {
-      void Promise.all(stampedList.map((p) => saveProductToCloud(p))).catch((err) =>
-        console.warn('Cloud bulk product save warning:', err)
-      );
-    }
+    void Promise.all(stampedList.map((p) => saveProductToCloud(p))).catch((err) =>
+      console.warn('Cloud bulk product save warning:', err)
+    );
     triggerAutoSpreadsheetSync({ products: nextProducts });
   };
 
@@ -1200,11 +1371,9 @@ export default function App() {
     setProducts(nextProducts);
     saveProducts(nextProducts);
 
-    if (isFirebaseAdmin) {
-      void deleteProductFromCloud(productId).catch((err) =>
-        console.warn('Cloud product delete warning:', err)
-      );
-    }
+    void deleteProductFromCloud(productId).catch((err) =>
+      console.warn('Cloud product delete warning:', err)
+    );
     triggerAutoSpreadsheetSync({ products: nextProducts });
   };
 
@@ -1218,11 +1387,9 @@ export default function App() {
     setExpenses(nextExpenses);
     saveExpenses(nextExpenses);
 
-    if (isFirebaseAdmin) {
-      void saveExpenseToCloud(stamped).catch((err) =>
-        console.warn('Cloud expense save warning:', err)
-      );
-    }
+    void saveExpenseToCloud(stamped).catch((err) =>
+      console.warn('Cloud expense save warning:', err)
+    );
     triggerAutoSpreadsheetSync({ expenses: nextExpenses });
   };
 
@@ -1233,11 +1400,9 @@ export default function App() {
     setExpenses(nextExpenses);
     saveExpenses(nextExpenses);
 
-    if (isFirebaseAdmin) {
-      void deleteExpenseFromCloud(expenseId).catch((err) =>
-        console.warn('Cloud expense delete warning:', err)
-      );
-    }
+    void deleteExpenseFromCloud(expenseId).catch((err) =>
+      console.warn('Cloud expense delete warning:', err)
+    );
     triggerAutoSpreadsheetSync({ expenses: nextExpenses });
   };
 
@@ -1250,11 +1415,9 @@ export default function App() {
     setSettings(stamped);
     saveSettings(stamped);
 
-    if (isFirebaseAdmin) {
-      void saveSettingsToCloud(stamped).catch((err) =>
-        console.warn('Cloud settings save warning:', err)
-      );
-    }
+    void saveSettingsToCloud(stamped).catch((err) =>
+      console.warn('Cloud settings save warning:', err)
+    );
     triggerAutoSpreadsheetSync({ settings: stamped });
   };
 
@@ -1264,6 +1427,8 @@ export default function App() {
   };
 
   const handleRestoreBackup = (data: StoreBackupData) => {
+    const nextCustomers = Array.isArray(data.customers) ? data.customers : customers;
+    const nextClaims = Array.isArray(data.rewardClaims) ? data.rewardClaims : rewardClaims;
     setProducts(data.products);
     setOrders(data.orders);
     setExpenses(data.expenses);
@@ -1283,9 +1448,32 @@ export default function App() {
     saveExpenses(data.expenses);
     saveSettings(data.settings);
     saveCredentials(data.credentials);
+
+    void pushAllLocalDataToCloud({
+      products: data.products,
+      orders: data.orders,
+      expenses: data.expenses,
+      customers: nextCustomers,
+      rewardClaims: nextClaims,
+      settings: data.settings,
+    }).catch((err) => console.warn('Cloud backup restore sync warning:', err));
+    triggerAutoSpreadsheetSync({
+      products: data.products,
+      orders: data.orders,
+      expenses: data.expenses,
+      customers: nextCustomers,
+      rewardClaims: nextClaims,
+      settings: data.settings,
+    });
   };
 
   const handleResetDefaultData = () => {
+    const prevProductIds = products.map((p) => p.id);
+    const prevOrderIds = orders.map((o) => o.id);
+    const prevExpenseIds = expenses.map((e) => e.id);
+    const prevCustomerIds = customers.map((c) => c.id);
+    const prevClaimIds = rewardClaims.map((c) => c.id);
+
     const reset = resetAllStoreData();
     setProducts(reset.products);
     setOrders(reset.orders);
@@ -1294,6 +1482,15 @@ export default function App() {
     setCredentials(reset.credentials);
     setCustomers(reset.customers);
     setRewardClaims(reset.rewardClaims);
+
+    void resetCloudStoreCollections({
+      productIds: prevProductIds,
+      orderIds: prevOrderIds,
+      expenseIds: prevExpenseIds,
+      customerIds: prevCustomerIds,
+      rewardClaimIds: prevClaimIds,
+      defaultSettings: reset.settings,
+    }).catch((err) => console.warn('Cloud reset warning:', err));
   };
 
   const handleFirebaseSignIn = async () => {
@@ -1380,16 +1577,14 @@ export default function App() {
       saveRewardClaims(mergedClaims);
       setSettings(nextSettings);
       saveSettings(nextSettings);
-      if (isFirebaseAdmin) {
-        void pushAllLocalDataToCloud({
-          products: mergedProducts,
-          orders: mergedOrders,
-          expenses: mergedExpenses,
-          customers: mergedCustomers,
-          rewardClaims: mergedClaims,
-          settings: nextSettings,
-        }).catch((err) => console.warn('Cloud settings save warning:', err));
-      }
+      void pushAllLocalDataToCloud({
+        products: mergedProducts,
+        orders: mergedOrders,
+        expenses: mergedExpenses,
+        customers: mergedCustomers,
+        rewardClaims: mergedClaims,
+        settings: nextSettings,
+      }).catch((err) => console.warn('Cloud settings save warning:', err));
     }
     setSpreadsheetSyncMeta({
       syncing: false,
@@ -1439,6 +1634,8 @@ export default function App() {
           adminCredentials={credentials}
           customers={customers}
           isBusy={Boolean(loadingMessage)}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
           onAdminLoginSuccess={handleAdminLoginSuccess}
           onCustomerLoginSuccess={handleCustomerLoginSuccess}
           onRegisterCustomer={handleRegisterCustomer}
@@ -1456,11 +1653,34 @@ export default function App() {
           rewardStatus={rewardStatus}
           rewardClaims={rewardClaims}
           onUpdateProfile={handleUpdateCustomerProfile}
-          onClaimReward={handleClaimReward}
+          onClaimReward={(winner) => handleClaimReward(winner)}
+          onOpenRewardSelection={() => setViewMode('reward-selection')}
           onBackToStorefront={() => setViewMode('storefront')}
           onLogout={handleCustomerLogout}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
         />
       )}
+
+      {viewMode === 'reward-selection' &&
+        loggedInCustomer &&
+        loggedInWinner &&
+        loggedInWinnerOptions.length >= 2 && (
+          <RewardSelectionView
+            customer={loggedInCustomer}
+            winner={loggedInWinner}
+            options={loggedInWinnerOptions}
+            existingClaim={loggedInWinnerClaim}
+            settings={settings}
+            onConfirmClaim={(winner, selectedPrizeTitle) =>
+              handleClaimReward(winner, selectedPrizeTitle)
+            }
+            onBackToAccount={() => setViewMode('customer-account')}
+            onBackToStorefront={() => setViewMode('storefront')}
+            isFullscreen={isFullscreen}
+            onToggleFullscreen={handleToggleFullscreen}
+          />
+        )}
 
       {viewMode === 'admin' && isAdminLoggedIn && (
         <AdminLayout
@@ -1470,6 +1690,8 @@ export default function App() {
           customerCount={customers.length}
           settings={settings}
           syncStatus={syncStatus}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
           onGoToStorefront={() => setViewMode('storefront')}
           onLogout={handleAdminLogout}
         >
@@ -1549,6 +1771,8 @@ export default function App() {
 
       {(viewMode === 'storefront' ||
         (viewMode === 'customer-account' && !loggedInCustomer) ||
+        (viewMode === 'reward-selection' &&
+          (!loggedInCustomer || !loggedInWinner || loggedInWinnerOptions.length < 2)) ||
         (viewMode === 'admin' && !isAdminLoggedIn)) && (
         <StorefrontView
           products={products}
@@ -1566,6 +1790,10 @@ export default function App() {
           isAdminLoggedIn={isAdminLoggedIn}
           loggedInCustomer={loggedInCustomer}
           rewardStatus={rewardStatus}
+          rewardClaims={rewardClaims}
+          onOpenRewardSelection={() => setViewMode('reward-selection')}
+          isFullscreen={isFullscreen}
+          onToggleFullscreen={handleToggleFullscreen}
         />
       )}
 

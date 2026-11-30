@@ -2,9 +2,22 @@ const VOICE_MUTE_KEY = 'kayyisa_voice_muted_v1';
 const NOTIFICATION_MUTE_KEY = 'kayyisa_notif_sound_muted_v1';
 
 export type KayyisaVoiceKind = 'welcome' | 'order_confirmed';
+export type KayyisaVoiceProfile = 'child_girl' | 'adult_female';
+
+export interface VoiceConfig {
+  kind: KayyisaVoiceKind;
+  voiceProfile: KayyisaVoiceProfile;
+  pitch: number;
+  rate: number;
+  text: string;
+  chimeNotes: number[];
+}
 
 interface VoiceDebugSnapshot {
   kind: KayyisaVoiceKind;
+  voiceProfile: KayyisaVoiceProfile;
+  pitch: number;
+  rate: number;
   text: string;
   playedAt: string;
 }
@@ -22,12 +35,30 @@ declare global {
   }
 }
 
-const VOICE_SCRIPTS: Record<KayyisaVoiceKind, string> = {
-  welcome:
-    'Halo Kakak! Selamat datang di Kedai Jajanan Kayyisa! Yuk pilih jajanan favoritmu hari ini!',
-  order_confirmed:
-    'Yeay, terima kasih ya Kak! Pesanan kamu sudah diterima, mohon ditunggu konfirmasi dari admin Kedai Jajanan Kayyisa ya!',
+const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
+  welcome: {
+    kind: 'welcome',
+    voiceProfile: 'adult_female',
+    // Nada hangat & sopan menyerupai suara wanita dewasa
+    pitch: 1.06,
+    rate: 0.97,
+    text: 'Selamat datang di Kedai Jajanan Kayyisa. Silakan masuk atau daftar akun untuk memesan jajanan favorit Anda hari ini.',
+    chimeNotes: [523.25, 659.25, 783.99],
+  },
+  order_confirmed: {
+    kind: 'order_confirmed',
+    voiceProfile: 'adult_female',
+    // Nada hangat & tempo tenang menyerupai suara perempuan dewasa yang sopan
+    pitch: 1.05,
+    rate: 0.96,
+    text: 'Terima kasih atas pesanan Anda di Kedai Jajanan Kayyisa. Data pesanan Anda telah kami terima, mohon kesediaannya menunggu konfirmasi dari admin kami.',
+    chimeNotes: [587.33, 739.99, 880],
+  },
 };
+
+export function getVoiceConfig(kind: KayyisaVoiceKind): VoiceConfig {
+  return VOICE_CONFIGS[kind];
+}
 
 let voicesPreloaded = false;
 
@@ -87,21 +118,55 @@ export function warmUpKayyisaVoice(): void {
   }
 }
 
-function pickCuteIndonesianVoice(voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null {
-  if (!voices.length) return null;
-  const idVoices = voices.filter((v) => v.lang.toLowerCase().startsWith('id'));
-  const pool = idVoices.length > 0 ? idVoices : voices;
+export function pickVoiceDescriptorMatch(
+  voices: ReadonlyArray<{ name: string; lang: string; voiceURI?: string }>,
+  voiceProfile: KayyisaVoiceProfile
+): number {
+  if (!voices.length) return -1;
 
-  const cuteFemaleHints =
-    /(gadis|damayanti|putri|siti|ayu|sari|female|perempuan|girl|child|anak|google bahasa indonesia)/i;
+  const indexed = voices.map((v, idx) => ({ v, idx }));
+  const idVoices = indexed.filter(({ v }) => v.lang.toLowerCase().startsWith('id'));
+  const pool = idVoices.length > 0 ? idVoices : indexed;
 
-  const preferred = pool.find((v) => cuteFemaleHints.test(`${v.name} ${v.voiceURI}`));
-  if (preferred) return preferred;
+  if (voiceProfile === 'adult_female') {
+    const excludeChildOrMale = /(child|anak|kid|girl|boy|ardhika|pria|laki|\bmale\b)/i;
+    const politeAdultFemaleHints =
+      /(damayanti|gadis|sari|ayu|putri|ibu|woman|female|perempuan|google bahasa indonesia)/i;
 
-  return idVoices[0] || null;
+    const preferredAdult = pool.find(({ v }) => {
+      const desc = `${v.name} ${v.voiceURI || ''}`;
+      return politeAdultFemaleHints.test(desc) && !excludeChildOrMale.test(desc);
+    });
+    if (preferredAdult) return preferredAdult.idx;
+
+    const nonChildNonMaleId = idVoices.find(
+      ({ v }) => !excludeChildOrMale.test(`${v.name} ${v.voiceURI || ''}`)
+    );
+    if (nonChildNonMaleId) return nonChildNonMaleId.idx;
+
+    return idVoices[0]?.idx ?? -1;
+  }
+
+  const cuteGirlHints =
+    /(gadis|putri|ayu|girl|child|anak|damayanti|siti|sari|female|perempuan|google bahasa indonesia)/i;
+
+  const preferredCute = pool.find(({ v }) =>
+    cuteGirlHints.test(`${v.name} ${v.voiceURI || ''}`)
+  );
+  if (preferredCute) return preferredCute.idx;
+
+  return idVoices[0]?.idx ?? -1;
 }
 
-function playSweetChime(kind: KayyisaVoiceKind): void {
+function pickIndonesianVoice(
+  voices: SpeechSynthesisVoice[],
+  voiceProfile: KayyisaVoiceProfile
+): SpeechSynthesisVoice | null {
+  const idx = pickVoiceDescriptorMatch(voices, voiceProfile);
+  return idx >= 0 ? voices[idx] : null;
+}
+
+function playSweetChime(config: VoiceConfig): void {
   if (typeof window === 'undefined') return;
   const AudioCtx =
     window.AudioContext ||
@@ -113,24 +178,27 @@ function playSweetChime(kind: KayyisaVoiceKind): void {
     if (ctx.state === 'suspended') {
       void ctx.resume().catch(() => {});
     }
-    const notes =
-      kind === 'welcome' ? [523.25, 659.25, 783.99, 1046.5] : [659.25, 783.99, 1046.5, 1318.5];
+    const notes = config.chimeNotes;
     const now = ctx.currentTime;
+    const stepDelay = config.voiceProfile === 'adult_female' ? 0.11 : 0.085;
 
     notes.forEach((freq, index) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
-      osc.type = 'triangle';
-      osc.frequency.setValueAtTime(freq, now + index * 0.085);
+      osc.type = config.voiceProfile === 'adult_female' ? 'sine' : 'triangle';
+      osc.frequency.setValueAtTime(freq, now + index * stepDelay);
 
-      gain.gain.setValueAtTime(0.0001, now + index * 0.085);
-      gain.gain.exponentialRampToValueAtTime(0.08, now + index * 0.085 + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + index * 0.085 + 0.34);
+      gain.gain.setValueAtTime(0.0001, now + index * stepDelay);
+      gain.gain.exponentialRampToValueAtTime(
+        config.voiceProfile === 'adult_female' ? 0.06 : 0.08,
+        now + index * stepDelay + 0.02
+      );
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + index * stepDelay + 0.34);
 
       osc.connect(gain);
       gain.connect(ctx.destination);
-      osc.start(now + index * 0.085);
-      osc.stop(now + index * 0.085 + 0.36);
+      osc.start(now + index * stepDelay);
+      osc.stop(now + index * stepDelay + 0.36);
     });
 
     window.setTimeout(() => {
@@ -207,14 +275,17 @@ export function playKayyisaVoice(
   if (typeof window === 'undefined') return false;
   if (!options?.force && isVoiceMuted()) return false;
 
-  const text = VOICE_SCRIPTS[kind];
+  const config = getVoiceConfig(kind);
   window.__kayyisaLastVoice = {
-    kind,
-    text,
+    kind: config.kind,
+    voiceProfile: config.voiceProfile,
+    pitch: config.pitch,
+    rate: config.rate,
+    text: config.text,
     playedAt: new Date().toISOString(),
   };
 
-  playSweetChime(kind);
+  playSweetChime(config);
 
   if (!('speechSynthesis' in window)) {
     return false;
@@ -222,15 +293,14 @@ export function playKayyisaVoice(
 
   try {
     window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(text);
+    const utterance = new SpeechSynthesisUtterance(config.text);
     utterance.lang = 'id-ID';
-    // Nada tinggi & ceria menyerupai suara anak kecil perempuan yang imut
-    utterance.pitch = 1.72;
-    utterance.rate = 1.05;
+    utterance.pitch = config.pitch;
+    utterance.rate = config.rate;
     utterance.volume = 1;
 
     const voices = window.speechSynthesis.getVoices();
-    const selected = pickCuteIndonesianVoice(voices);
+    const selected = pickIndonesianVoice(voices, config.voiceProfile);
     if (selected) {
       utterance.voice = selected;
     }

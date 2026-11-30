@@ -9,6 +9,8 @@ import {
   Loader2,
   Lock,
   MapPin,
+  Maximize2,
+  Minimize2,
   Phone,
   User,
   UserPlus,
@@ -37,6 +39,8 @@ interface AuthScreenProps {
   adminCredentials: AdminCredentials;
   customers: CustomerAccount[];
   isBusy?: boolean;
+  isFullscreen?: boolean;
+  onToggleFullscreen?: () => void;
   onAdminLoginSuccess: () => void;
   onCustomerLoginSuccess: (customer: CustomerAccount) => void;
   onRegisterCustomer: (newCustomer: CustomerAccount) => void;
@@ -48,6 +52,8 @@ export function AuthScreen({
   adminCredentials,
   customers,
   isBusy = false,
+  isFullscreen = false,
+  onToggleFullscreen,
   onAdminLoginSuccess,
   onCustomerLoginSuccess,
   onRegisterCustomer,
@@ -230,23 +236,41 @@ export function AuthScreen({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleToggleVoice}
-            aria-label={
-              voiceMuted
-                ? 'Aktifkan dan putar suara sambutan Kayyisa'
-                : 'Bisukan suara sambutan Kayyisa'
-            }
-            title={voiceMuted ? 'Putar Suara Kayyisa' : 'Bisukan Suara Kayyisa'}
-            className="w-9 h-9 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-pink-600 hover:bg-pink-50 transition-colors shrink-0"
-          >
-            {voiceMuted ? (
-              <VolumeX className="w-4 h-4 text-slate-400" />
-            ) : (
-              <Volume2 className="w-4 h-4" />
+          <div className="flex items-center gap-1.5 shrink-0">
+            {onToggleFullscreen && (
+              <button
+                type="button"
+                onClick={onToggleFullscreen}
+                aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
+                title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                className="w-9 h-9 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-pink-600 hover:bg-pink-50 transition-colors shrink-0"
+              >
+                {isFullscreen ? (
+                  <Minimize2 className="w-4 h-4" />
+                ) : (
+                  <Maximize2 className="w-4 h-4" />
+                )}
+              </button>
             )}
-          </button>
+
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              aria-label={
+                voiceMuted
+                  ? 'Aktifkan dan putar suara sambutan Kayyisa'
+                  : 'Bisukan suara sambutan Kayyisa'
+              }
+              title={voiceMuted ? 'Putar Suara Kayyisa' : 'Bisukan Suara Kayyisa'}
+              className="w-9 h-9 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-pink-600 hover:bg-pink-50 transition-colors shrink-0"
+            >
+              {voiceMuted ? (
+                <VolumeX className="w-4 h-4 text-slate-400" />
+              ) : (
+                <Volume2 className="w-4 h-4" />
+              )}
+            </button>
+          </div>
         </div>
 
         {/* Tab Switcher: Login | Daftar Akun Baru */}

@@ -128,36 +128,50 @@
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["storeName"]
+    },
+    "Tombstone": {
+      "title": "Tombstone",
+      "description": "Penanda ID data yang telah dihapus agar tidak muncul kembali saat sinkronisasi lintas perangkat",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "deletedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "deletedAt"]
     }
   },
   "firestore": {
     "/products/{productId}": {
       "schema": { "$ref": "#/entities/Product" },
-      "description": "Katalog produk jajanan yang dapat dilihat publik dan dikelola admin"
+      "description": "Katalog produk jajanan yang dapat dilihat dan dikelola lintas perangkat"
     },
     "/orders/{orderId}": {
       "schema": { "$ref": "#/entities/Order" },
-      "description": "Pesanan pelanggan dengan isolasi PII untuk pemilik atau admin"
+      "description": "Pesanan pelanggan online dan POS yang tersinkronisasi realtime"
     },
     "/customers/{customerId}": {
       "schema": { "$ref": "#/entities/CustomerAccount" },
-      "description": "Data akun pelanggan terdaftar dengan isolasi PII"
+      "description": "Data akun pelanggan terdaftar yang tersinkronisasi realtime lintas perangkat"
     },
     "/expenses/{expenseId}": {
       "schema": { "$ref": "#/entities/Expense" },
-      "description": "Pengeluaran operasional internal khusus admin"
+      "description": "Pengeluaran operasional toko yang tersinkronisasi"
     },
     "/reward_claims/{claimId}": {
       "schema": { "$ref": "#/entities/RewardClaim" },
-      "description": "Klaim reward pemenang bulanan khusus pemilik atau admin"
+      "description": "Klaim reward pemenang bulanan"
     },
     "/leaderboard/{entryId}": {
       "schema": { "$ref": "#/entities/PublicWinnerSummary" },
-      "description": "Peringkat hasil sementara dan pemenang bulanan bebas PII untuk etalase"
+      "description": "Peringkat hasil sementara dan pemenang bulanan untuk etalase"
     },
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
       "description": "Pengaturan identitas kedai dan program reward"
+    },
+    "/tombstones/{entityId}": {
+      "schema": { "$ref": "#/entities/Tombstone" },
+      "description": "Daftar ID data terhapus untuk sinkronisasi penghapusan lintas perangkat"
     }
   }
 }
