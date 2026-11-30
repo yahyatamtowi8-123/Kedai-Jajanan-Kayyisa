@@ -2,27 +2,42 @@ import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Download,
   Edit3,
+  FileDown,
+  Layers,
   Plus,
   Search,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
-import type { Expense, Order, PeriodFilter, Product, ProductCategory } from '../../types';
+import type {
+  Expense,
+  Order,
+  PeriodFilter,
+  Product,
+  ProductCategory,
+  StoreSettings,
+} from '../../types';
 import {
+  buildBulkProducts,
   calculateFinancialSummary,
   filterByPeriod,
+  generateEntityId,
   generateFinancialCsv,
+  type BulkProductRowInput,
 } from '../../utils/business';
 import { formatRupiah, formatShortDate, toLocalDateKey } from '../../utils/format';
 import { compressImageFileToDataUrl } from '../../utils/image';
+import { downloadFinanceReportPdf } from '../../utils/pdfReceipt';
 import { ProductArtwork } from '../ProductArtwork';
 
 interface FinanceTabProps {
   products: Product[];
   orders: Order[];
   expenses: Expense[];
+  settings: StoreSettings;
   onSaveProduct: (product: Product) => void;
+  onSaveProductsBulk: (newProducts: Product[]) => void;
   onDeleteProduct: (productId: string) => void;
   onAddExpense: (expense: Expense) => void;
   onDeleteExpense: (expenseId: string) => void;
@@ -39,6 +54,10 @@ interface ProductFormState {
   imageUrl: string;
 }
 
+interface BulkDraftRow extends BulkProductRowInput {
+  key: string;
+}
+
 const EMPTY_PRODUCT_FORM: ProductFormState = {
   name: '',
   category: 'Makanan',
@@ -49,11 +68,25 @@ const EMPTY_PRODUCT_FORM: ProductFormState = {
   imageUrl: '',
 };
 
+function createEmptyBulkRow(): BulkDraftRow {
+  return {
+    key: `row-${Math.random().toString(36).slice(2, 9)}`,
+    name: '',
+    category: 'Makanan',
+    costPrice: '',
+    price: '',
+    available: true,
+    description: '',
+  };
+}
+
 export function FinanceTab({
   products,
   orders,
   expenses,
+  settings,
   onSaveProduct,
+  onSaveProductsBulk,
   onDeleteProduct,
   onAddExpense,
   onDeleteExpense,
@@ -78,6 +111,17 @@ export function FinanceTab({
   const [productForm, setProductForm] = useState<ProductFormState>(EMPTY_PRODUCT_FORM);
   const [productError, setProductError] = useState('');
   const [confirmDeleteProdId, setConfirmDeleteProdId] = useState<string | null>(null);
+
+  // State Input Produk Kolektif (Banyak Sekaligus)
+  const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
+  const [bulkRows, setBulkRows] = useState<BulkDraftRow[]>(() => [
+    createEmptyBulkRow(),
+    createEmptyBulkRow(),
+    createEmptyBulkRow(),
+  ]);
+  const [bulkPasteText, setBulkPasteText] = useState('');
+  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [bulkErrors, setBulkErrors] = useState<string[]>([]);
 
   const filteredOrders = useMemo(
     () =>
@@ -106,6 +150,15 @@ export function FinanceTab({
     [filteredOrders, filteredExpenses]
   );
 
+  const periodLabel = useMemo(() => {
+    if (period === 'today') return `Hari Ini (${formatShortDate(toLocalDateKey(new Date()))})`;
+    if (period === 'month') return 'Bulan Ini';
+    if (period === 'custom') {
+      return `${formatShortDate(customStart)} s.d. ${formatShortDate(customEnd)}`;
+    }
+    return 'Semua Waktu';
+  }, [period, customStart, customEnd]);
+
   const filteredProducts = useMemo(() => {
     const q = productSearch.trim().toLowerCase();
     return products.filter((p) =>
@@ -126,13 +179,23 @@ export function FinanceTab({
     URL.revokeObjectURL(url);
   };
 
+  const handleExportPdf = () => {
+    downloadFinanceReportPdf(
+      filteredOrders,
+      filteredExpenses,
+      summary,
+      settings,
+      periodLabel
+    );
+  };
+
   const handleAddExpenseSubmit = (e: FormEvent) => {
     e.preventDefault();
     const numericAmount = Number(expAmount);
     if (!expTitle.trim() || !Number.isFinite(numericAmount) || numericAmount <= 0) return;
 
     onAddExpense({
-      id: `exp-${Date.now()}`,
+      id: generateEntityId('exp'),
       title: expTitle.trim(),
       category: expCategory,
       amount: Math.round(numericAmount),
@@ -195,7 +258,7 @@ export function FinanceTab({
       : undefined;
 
     onSaveProduct({
-      id: productForm.id || `prod-${Date.now()}`,
+      id: productForm.id || generateEntityId('prod'),
       name: productForm.name.trim(),
       category: productForm.category,
       description:
@@ -211,6 +274,52 @@ export function FinanceTab({
       createdAt: existing?.createdAt || new Date().toISOString(),
     });
     setIsProductModalOpen(false);
+  };
+
+  const openBulkModal = () => {
+    setBulkRows([createEmptyBulkRow(), createEmptyBulkRow(), createEmptyBulkRow()]);
+    setBulkPasteText('');
+    setShowBulkPaste(false);
+    setBulkErrors([]);
+    setIsBulkModalOpen(true);
+  };
+
+  const handleApplyBulkPaste = () => {
+    const lines = bulkPasteText
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+    if (lines.length === 0) return;
+
+    const parsed: BulkDraftRow[] = lines.map((line) => {
+      const parts = line.split(/[;|,\t]/).map((p) => p.trim());
+      const rawCat = (parts[1] || '').toLowerCase();
+      const cat: ProductCategory = rawCat.includes('minum') ? 'Minuman' : 'Makanan';
+      return {
+        key: `row-${Math.random().toString(36).slice(2, 9)}`,
+        name: parts[0] || '',
+        category: cat,
+        costPrice: parts[2] || '0',
+        price: parts[3] || '',
+        available: true,
+        description: parts[4] || '',
+      };
+    });
+
+    setBulkRows(parsed);
+    setShowBulkPaste(false);
+    setBulkErrors([]);
+  };
+
+  const handleSaveBulkSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const { validProducts, errors } = buildBulkProducts(bulkRows);
+    if (errors.length > 0) {
+      setBulkErrors(errors);
+      return;
+    }
+    onSaveProductsBulk(validProducts);
+    setIsBulkModalOpen(false);
   };
 
   return (
@@ -253,25 +362,47 @@ export function FinanceTab({
         </div>
 
         {subTab === 'report' ? (
-          <button
-            type="button"
-            onClick={handleExportCsv}
-            aria-label="Ekspor Laporan CSV atau Excel"
-            className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-xl border border-pink-200 bg-white text-xs sm:text-sm font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap"
-          >
-            <Download className="w-4 h-4" />
-            <span className="hidden sm:inline">Ekspor Laporan (CSV / Excel)</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              aria-label="Download Laporan Keuangan PDF"
+              className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold hover:brightness-105 transition-all whitespace-nowrap"
+            >
+              <FileDown className="w-4 h-4" />
+              <span className="hidden sm:inline">Download PDF</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleExportCsv}
+              aria-label="Ekspor Laporan CSV atau Excel"
+              className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-xl border border-pink-200 bg-white text-xs sm:text-sm font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap"
+            >
+              <Download className="w-4 h-4" />
+              <span className="hidden sm:inline">CSV / Excel</span>
+            </button>
+          </div>
         ) : (
-          <button
-            type="button"
-            onClick={openNewProductModal}
-            aria-label="Tambah Produk Baru"
-            className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold hover:brightness-105 transition-all whitespace-nowrap"
-          >
-            <Plus className="w-4 h-4" />
-            <span className="hidden sm:inline">Tambah Produk Baru</span>
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={openBulkModal}
+              aria-label="Input Produk Kolektif Banyak Sekaligus"
+              className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-xl border border-pink-200 bg-white text-xs sm:text-sm font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap"
+            >
+              <Layers className="w-4 h-4" />
+              <span className="hidden sm:inline">Tambah Banyak Produk</span>
+            </button>
+            <button
+              type="button"
+              onClick={openNewProductModal}
+              aria-label="Tambah Produk Baru"
+              className="inline-flex items-center justify-center gap-2 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold hover:brightness-105 transition-all whitespace-nowrap"
+            >
+              <Plus className="w-4 h-4" />
+              <span className="hidden sm:inline">Tambah Produk</span>
+            </button>
+          </div>
         )}
       </div>
 
@@ -656,7 +787,7 @@ export function FinanceTab({
         </div>
       )}
 
-      {/* Modal Tambah / Edit Produk */}
+      {/* Modal Tambah / Edit Produk Tunggal */}
       {isProductModalOpen && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
@@ -832,6 +963,237 @@ export function FinanceTab({
                   className="px-5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-sm font-semibold hover:brightness-105"
                 >
                   Simpan Produk
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Modal Input Produk Baru Secara Kolektif (Banyak Sekaligus) */}
+      {isBulkModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-3 sm:p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bulk-product-modal-title"
+        >
+          <div className="w-full max-w-4xl rounded-2xl bg-white border border-pink-100 shadow-2xl overflow-hidden max-h-[92vh] flex flex-col">
+            <div className="flex items-center justify-between px-5 py-4 border-b border-pink-100 bg-[#FDF2F8]">
+              <div>
+                <h3
+                  id="bulk-product-modal-title"
+                  className="font-display text-base font-bold text-[#231521]"
+                >
+                  Input Produk Baru Kolektif
+                </h3>
+                <p className="text-xs text-pink-700">
+                  Tambahkan banyak jajanan sekaligus dalam satu kali simpan.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setIsBulkModalOpen(false)}
+                aria-label="Tutup modal input produk kolektif"
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-pink-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveBulkSubmit} className="p-5 space-y-4 overflow-y-auto flex-1">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowBulkPaste((p) => !p)}
+                  className="px-3 py-1.5 rounded-xl border border-pink-200 bg-[#FDF2F8] text-xs font-semibold text-pink-700 hover:bg-pink-100"
+                >
+                  {showBulkPaste ? 'Tutup Tempel Cepat' : 'Tempel Daftar Teks (Cepat)'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setBulkRows((prev) => [...prev, createEmptyBulkRow()])}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8]"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Tambah Baris</span>
+                </button>
+              </div>
+
+              {showBulkPaste && (
+                <div className="rounded-2xl border border-pink-200 bg-[#FDF2F8]/60 p-3.5 space-y-2">
+                  <label htmlFor="bulk-paste-input" className="block text-xs font-semibold text-[#231521]">
+                    Tempel 1 produk per baris (Format: Nama;Kategori;HPP;HargaJual;Deskripsi)
+                  </label>
+                  <textarea
+                    id="bulk-paste-input"
+                    rows={4}
+                    value={bulkPasteText}
+                    onChange={(e) => setBulkPasteText(e.target.value)}
+                    placeholder={`Contoh:\nCireng Isi Keju;Makanan;6000;12000;Renya gurih lumer\nEs Matcha Boba;Minuman;5000;13000;Segar creamy`}
+                    className="w-full px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs font-mono"
+                  />
+                  <div className="flex justify-end">
+                    <button
+                      type="button"
+                      onClick={handleApplyBulkPaste}
+                      className="px-3.5 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+                    >
+                      Terapkan ke Tabel
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {bulkErrors.length > 0 && (
+                <div
+                  role="alert"
+                  className="rounded-xl bg-rose-50 border border-rose-200 px-3.5 py-2.5 text-xs text-rose-700 space-y-1"
+                >
+                  {bulkErrors.map((err, i) => (
+                    <p key={i}>{err}</p>
+                  ))}
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                {bulkRows.map((row, idx) => (
+                  <div
+                    key={row.key}
+                    className="rounded-2xl border border-pink-100 bg-[#FFFBFD] p-3 grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end"
+                  >
+                    <div className="sm:col-span-4">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Nama Produk #{idx + 1}
+                      </label>
+                      <input
+                        type="text"
+                        aria-label={`Nama produk baris ${idx + 1}`}
+                        value={row.name}
+                        onChange={(e) =>
+                          setBulkRows((prev) =>
+                            prev.map((r) =>
+                              r.key === row.key ? { ...r, name: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="Nama jajanan..."
+                        className="w-full px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Kategori
+                      </label>
+                      <select
+                        aria-label={`Kategori baris ${idx + 1}`}
+                        value={row.category}
+                        onChange={(e) =>
+                          setBulkRows((prev) =>
+                            prev.map((r) =>
+                              r.key === row.key
+                                ? { ...r, category: e.target.value as ProductCategory }
+                                : r
+                            )
+                          )
+                        }
+                        className="w-full px-2.5 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                      >
+                        <option value="Makanan">Makanan</option>
+                        <option value="Minuman">Minuman</option>
+                      </select>
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        HPP (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min={0}
+                        aria-label={`HPP baris ${idx + 1}`}
+                        value={row.costPrice}
+                        onChange={(e) =>
+                          setBulkRows((prev) =>
+                            prev.map((r) =>
+                              r.key === row.key ? { ...r, costPrice: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="6000"
+                        className="w-full px-2.5 py-2 rounded-xl border border-pink-200 bg-white text-xs font-mono"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2">
+                      <label className="block text-[11px] font-semibold text-slate-600 mb-1">
+                        Harga Jual (Rp)
+                      </label>
+                      <input
+                        type="number"
+                        min={100}
+                        aria-label={`Harga jual baris ${idx + 1}`}
+                        value={row.price}
+                        onChange={(e) =>
+                          setBulkRows((prev) =>
+                            prev.map((r) =>
+                              r.key === row.key ? { ...r, price: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="12000"
+                        className="w-full px-2.5 py-2 rounded-xl border border-pink-200 bg-white text-xs font-mono"
+                      />
+                    </div>
+
+                    <div className="sm:col-span-2 flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        aria-label={`Deskripsi baris ${idx + 1}`}
+                        value={row.description || ''}
+                        onChange={(e) =>
+                          setBulkRows((prev) =>
+                            prev.map((r) =>
+                              r.key === row.key ? { ...r, description: e.target.value } : r
+                            )
+                          )
+                        }
+                        placeholder="Deskripsi..."
+                        className="w-full px-2.5 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                      />
+                      {bulkRows.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setBulkRows((prev) => prev.filter((r) => r.key !== row.key))
+                          }
+                          aria-label={`Hapus baris ${idx + 1}`}
+                          className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-end gap-3 pt-2 border-t border-pink-100">
+                <button
+                  type="button"
+                  onClick={() => setIsBulkModalOpen(false)}
+                  className="px-4 py-2 rounded-xl text-sm font-medium text-slate-600 hover:bg-slate-100"
+                >
+                  Batal
+                </button>
+                <button
+                  type="submit"
+                  className="inline-flex items-center gap-2 px-5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-sm font-semibold hover:brightness-105"
+                >
+                  <Layers className="w-4 h-4" />
+                  <span>Simpan Semua Produk</span>
                 </button>
               </div>
             </form>

@@ -4,16 +4,16 @@ import {
   Calculator,
   ClipboardList,
   LayoutDashboard,
-  LayoutGrid,
   LogOut,
   Settings,
   ShoppingBag,
   Store,
   Users,
-  X,
 } from 'lucide-react';
 import type { StoreSettings } from '../../types';
+import type { SyncConnectionStatus } from '../../utils/syncStatus';
 import { BrandLogo } from '../BrandLogo';
+import { DraggableFloatingDock } from '../DraggableFloatingDock';
 
 export type AdminTabId =
   | 'dashboard'
@@ -30,6 +30,7 @@ interface AdminLayoutProps {
   pendingOrderCount: number;
   customerCount: number;
   settings: StoreSettings;
+  syncStatus: SyncConnectionStatus;
   onGoToStorefront: () => void;
   onLogout: () => void;
   children: ReactNode;
@@ -50,14 +51,13 @@ const NAV_ITEMS: Array<{
   { id: 'settings', label: 'Pengaturan', shortLabel: 'Atur', icon: Settings },
 ];
 
-const QUICK_DOCK_TABS: AdminTabId[] = ['dashboard', 'pos', 'orders', 'finance'];
-
 export function AdminLayout({
   activeTab,
   onSelectTab,
   pendingOrderCount,
   customerCount,
   settings,
+  syncStatus,
   onGoToStorefront,
   onLogout,
   children,
@@ -203,123 +203,79 @@ export function AdminLayout({
         <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">{children}</main>
       </div>
 
-      {/* Popover Daftar Lengkap Menu Floating Mobile & Tablet */}
-      {floatingMenuOpen && (
-        <div
-          className="lg:hidden fixed inset-0 z-40 bg-black/20 backdrop-blur-[1px]"
-          onClick={() => setFloatingMenuOpen(false)}
-        >
-          <div
-            onClick={(e) => e.stopPropagation()}
-            role="dialog"
-            aria-label="Daftar menu panel admin"
-            className="fixed bottom-20 inset-x-3 sm:inset-x-auto sm:right-5 sm:w-80 rounded-3xl bg-white/95 backdrop-blur-md border border-pink-200 shadow-2xl p-3.5 space-y-2.5"
-          >
-            <div className="flex items-center justify-between px-1">
-              <span className="font-display text-xs font-bold text-pink-700">
-                Menu Admin
-              </span>
+      {/* Tombol Menu Bulat Mengambang untuk HP & Tablet (Diam Saat Gulir & Bisa Digeser ke Mana Pun) */}
+      <DraggableFloatingDock
+        ariaLabel="Menu mengambang admin"
+        menuTitle="Menu Admin Kayyisa"
+        storageKey="kayyisa_float_pos_admin_v1"
+        syncStatus={syncStatus}
+        badgeCount={pendingOrderCount}
+        isOpen={floatingMenuOpen}
+        onToggleOpen={() => setFloatingMenuOpen((prev) => !prev)}
+        onCloseMenu={() => setFloatingMenuOpen(false)}
+        popoverHeight={330}
+      >
+        <div className="grid grid-cols-2 gap-2">
+          {NAV_ITEMS.map((item) => {
+            const Icon = item.icon;
+            const active = activeTab === item.id;
+            return (
               <button
+                key={item.id}
                 type="button"
-                onClick={() => setFloatingMenuOpen(false)}
-                aria-label="Tutup daftar menu"
-                className="w-7 h-7 rounded-xl flex items-center justify-center text-slate-500 hover:bg-pink-50"
+                onClick={() => {
+                  setFloatingMenuOpen(false);
+                  onSelectTab(item.id);
+                }}
+                aria-label={item.label}
+                className={`flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold transition-all text-left ${
+                  active
+                    ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-sm'
+                    : 'bg-[#FDF2F8]/70 text-slate-700 hover:bg-pink-100'
+                }`}
               >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2">
-              {NAV_ITEMS.map((item) => {
-                const Icon = item.icon;
-                const active = activeTab === item.id;
-                return (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => onSelectTab(item.id)}
-                    className={`flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold transition-all text-left ${
-                      active
-                        ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-sm'
-                        : 'bg-[#FDF2F8]/70 text-slate-700 hover:bg-pink-100'
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="truncate">{item.shortLabel}</span>
+                {item.id === 'orders' && pendingOrderCount > 0 && (
+                  <span
+                    className={`ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                      active ? 'bg-white/25 text-white' : 'bg-pink-200 text-pink-800'
                     }`}
                   >
-                    <Icon className="w-4 h-4 shrink-0" />
-                    <span className="truncate">{item.shortLabel}</span>
-                    {item.id === 'orders' && pendingOrderCount > 0 && (
-                      <span
-                        className={`ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
-                          active ? 'bg-white/25 text-white' : 'bg-pink-200 text-pink-800'
-                        }`}
-                      >
-                        {pendingOrderCount}
-                      </span>
-                    )}
-                  </button>
-                );
-              })}
-
-              <button
-                type="button"
-                onClick={onLogout}
-                className="flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 transition-colors"
-              >
-                <LogOut className="w-4 h-4 shrink-0" />
-                <span>Keluar</span>
+                    {pendingOrderCount}
+                  </span>
+                )}
               </button>
-            </div>
-          </div>
+            );
+          })}
+
+          <button
+            type="button"
+            onClick={() => {
+              setFloatingMenuOpen(false);
+              onGoToStorefront();
+            }}
+            aria-label="Lihat Etalase"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold bg-[#FDF2F8] text-pink-700 hover:bg-pink-100 transition-colors text-left"
+          >
+            <Store className="w-4 h-4 shrink-0" />
+            <span className="truncate">Etalase</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFloatingMenuOpen(false);
+              onLogout();
+            }}
+            aria-label="Keluar Admin"
+            className="col-span-2 flex items-center justify-center gap-2 px-3 py-2 rounded-2xl text-xs font-semibold bg-rose-50 text-rose-700 hover:bg-rose-100 transition-colors"
+          >
+            <LogOut className="w-4 h-4 shrink-0" />
+            <span>Keluar Admin</span>
+          </button>
         </div>
-      )}
-
-      {/* Floating Menu Bar untuk HP & Tablet (Minimalis & Fleksibel) */}
-      <nav
-        aria-label="Menu mengambang admin"
-        className="lg:hidden fixed bottom-3 inset-x-3 md:inset-x-auto md:right-5 md:left-auto z-40 rounded-2xl bg-white/95 backdrop-blur-md border border-pink-200 shadow-xl shadow-pink-500/15 px-2 py-1.5 flex items-center justify-around md:gap-1.5"
-      >
-        {QUICK_DOCK_TABS.map((tabId) => {
-          const item = NAV_ITEMS.find((n) => n.id === tabId)!;
-          const Icon = item.icon;
-          const active = activeTab === item.id;
-          return (
-            <button
-              key={item.id}
-              type="button"
-              onClick={() => onSelectTab(item.id)}
-              aria-label={item.label}
-              className={`relative flex items-center justify-center gap-1.5 w-11 h-10 sm:w-auto sm:px-3 rounded-xl text-xs font-semibold transition-all ${
-                active
-                  ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-xs'
-                  : 'text-slate-600 hover:bg-[#FDF2F8] hover:text-pink-700'
-              }`}
-            >
-              <Icon className="w-4 h-4 shrink-0" />
-              <span className="hidden md:inline">{item.shortLabel}</span>
-              {item.id === 'orders' && pendingOrderCount > 0 && (
-                <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-[#FF1493] text-white text-[10px] font-mono flex items-center justify-center border border-white">
-                  {pendingOrderCount}
-                </span>
-              )}
-            </button>
-          );
-        })}
-
-        <button
-          type="button"
-          onClick={() => setFloatingMenuOpen((prev) => !prev)}
-          aria-expanded={floatingMenuOpen}
-          aria-label="Menu navigasi lainnya"
-          className={`flex items-center justify-center gap-1.5 w-11 h-10 sm:w-auto sm:px-3.5 rounded-xl text-xs font-semibold transition-all ${
-            floatingMenuOpen ||
-            !QUICK_DOCK_TABS.includes(activeTab)
-              ? 'bg-[#FDF2F8] text-pink-700 border border-pink-300'
-              : 'text-pink-700 bg-[#FDF2F8]/80 hover:bg-pink-100'
-          }`}
-        >
-          <LayoutGrid className="w-4 h-4 shrink-0" />
-          <span className="hidden md:inline">Menu</span>
-        </button>
-      </nav>
+      </DraggableFloatingDock>
     </div>
   );
 }

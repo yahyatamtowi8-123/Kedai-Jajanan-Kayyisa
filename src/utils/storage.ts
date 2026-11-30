@@ -32,6 +32,8 @@ const KEYS = {
   DELETED_IDS: 'kayyisa_deleted_ids_v2',
 };
 
+export const ORDERS_STORAGE_KEY = KEYS.ORDERS;
+
 function readJson<T>(key: string, fallback: () => T): T {
   try {
     const raw = window.localStorage.getItem(key);
@@ -191,6 +193,14 @@ export function addDeletedId(id: string): string[] {
   const next = [...current, id].slice(-500);
   writeJson(KEYS.DELETED_IDS, next);
   return next;
+}
+
+export function mergeDeletedIds(ids: string[]): string[] {
+  if (!ids.length) return loadDeletedIds();
+  const current = loadDeletedIds();
+  const merged = Array.from(new Set([...current, ...ids])).slice(-500);
+  writeJson(KEYS.DELETED_IDS, merged);
+  return merged;
 }
 
 export function clearDeletedIds(): void {

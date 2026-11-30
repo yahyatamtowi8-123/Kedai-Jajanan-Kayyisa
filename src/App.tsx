@@ -47,6 +47,7 @@ import {
   buildWhatsAppUrl,
   calculateCartTotals,
   canCustomerClaimWinnerReward,
+  generateEntityId,
   generateOrderNumber,
   generateRewardVoucherCode,
   getStorefrontRewardStatus,
@@ -74,6 +75,7 @@ import {
 } from './utils/firebaseSync';
 import { normalizeWhatsAppNumber } from './utils/format';
 import {
+  ORDERS_STORAGE_KEY,
   addDeletedId,
   loadAdminSession,
   loadCredentials,
@@ -85,6 +87,7 @@ import {
   loadProducts,
   loadRewardClaims,
   loadSettings,
+  mergeDeletedIds,
   resetAllStoreData,
   saveAdminSession,
   saveCredentials,
@@ -96,6 +99,15 @@ import {
   saveRewardClaims,
   saveSettings,
 } from './utils/storage';
+import {
+  computeSyncConnectionStatus,
+  detectNewIncomingOrders,
+} from './utils/syncStatus';
+import {
+  playKayyisaVoice,
+  playOrderNotificationSound,
+  warmUpKayyisaVoice,
+} from './utils/voice';
 
 type ViewMode = 'opening' | 'auth' | 'storefront' | 'customer-account' | 'admin';
 
@@ -157,6 +169,21 @@ function mergeSettingsSafely(
   };
 }
 
+function hasIncomingUpdates<T extends { id: string; updatedAt?: string }>(
+  localItems: T[],
+  remoteItems: T[],
+  deletedSet: Set<string>
+): boolean {
+  const localMap = new Map(localItems.map((item) => [item.id, item]));
+  return remoteItems.some((rem) => {
+    if (!rem?.id || deletedSet.has(rem.id)) return false;
+    const loc = localMap.get(rem.id);
+    if (!loc) return true;
+    if (!loc.updatedAt && rem.updatedAt) return true;
+    return Boolean(rem.updatedAt && loc.updatedAt && rem.updatedAt > loc.updatedAt);
+  });
+}
+
 export default function App() {
   const [products, setProducts] = useState<Product[]>(() => loadProducts());
   const [orders, setOrders] = useState<Order[]>(() => loadOrders());
@@ -190,14 +217,44 @@ export default function App() {
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [latestOnlineOrder, setLatestOnlineOrder] = useState<Order | null>(null);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
+
+  const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
+    typeof navigator !== 'undefined' ? navigator.onLine : true
+  );
+  const [firebaseSyncMeta, setFirebaseSyncMeta] = useState<{
+    hasSnapshot: boolean;
+    fromCache: boolean;
+    error: string | null;
+  }>({
+    hasSnapshot: false,
+    fromCache: true,
+    error: null,
+  });
+  const [spreadsheetSyncMeta, setSpreadsheetSyncMeta] = useState<{
+    syncing: boolean;
+    lastOk: boolean | null;
+    lastError: string | null;
+  }>({
+    syncing: false,
+    lastOk: null,
+    lastError: null,
+  });
+
   const loadingTimerRef = useRef<number | null>(null);
-  const pulledSheetUrlsRef = useRef<Set<string>>(new Set());
+  const activePullPromiseRef = useRef<Promise<{ ok: boolean; message: string }> | null>(null);
+  const firebaseBootSyncedRef = useRef(false);
+  const welcomeVoiceSpokenRef = useRef(false);
+  const welcomePendingGestureRef = useRef(false);
+  const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  const mountTimestampRef = useRef<number>(Date.now());
 
   const isFirebaseAdmin = Boolean(
     firebaseUser?.email &&
       firebaseUser.email.toLowerCase() === BOOTSTRAPPED_ADMIN_EMAIL.toLowerCase() &&
       firebaseUser.emailVerified
   );
+  const isFirebaseAdminRef = useRef(isFirebaseAdmin);
+  isFirebaseAdminRef.current = isFirebaseAdmin;
 
   const loggedInCustomer = useMemo(
     () => customers.find((c) => c.id === customerSessionId) || null,
@@ -209,7 +266,7 @@ export default function App() {
     [orders, settings.rewardSettings]
   );
 
-  // Ref snapshot terbaru untuk keperluan auto-sync Spreadsheet
+  // Ref snapshot terbaru untuk keperluan auto-sync Spreadsheet & Firestore
   const latestDataRef = useRef({
     products,
     orders,
@@ -217,6 +274,7 @@ export default function App() {
     expenses,
     rewardClaims,
     settings,
+    credentials,
   });
   latestDataRef.current = {
     products,
@@ -225,7 +283,68 @@ export default function App() {
     expenses,
     rewardClaims,
     settings,
+    credentials,
   };
+
+  useEffect(() => {
+    warmUpKayyisaVoice();
+  }, []);
+
+  // Pantau status koneksi internet browser secara realtime (Online/Offline)
+  useEffect(() => {
+    const handleOnline = () => setBrowserOnline(true);
+    const handleOffline = () => setBrowserOnline(false);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
+
+  // Sinkronkan perubahan pesanan antar tab browser secara realtime
+  useEffect(() => {
+    const handleStorage = (e: StorageEvent) => {
+      if (e.key === ORDERS_STORAGE_KEY) {
+        const refreshed = loadOrders();
+        setOrders(refreshed);
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+    return () => window.removeEventListener('storage', handleStorage);
+  }, []);
+
+  // Deteksi pesanan baru masuk / belum dikonfirmasi dan bunyikan nada notifikasi admin secara realtime
+  useEffect(() => {
+    if (knownOrderIdsRef.current === null) {
+      knownOrderIdsRef.current = new Set(orders.map((o) => o.id));
+      return;
+    }
+
+    const { newUnconfirmedOrders, nextKnownIds } = detectNewIncomingOrders(
+      knownOrderIdsRef.current,
+      orders
+    );
+    knownOrderIdsRef.current = nextKnownIds;
+
+    if (!isAdminLoggedIn || newUnconfirmedOrders.length === 0) {
+      return;
+    }
+
+    const elapsedSinceMount = Date.now() - mountTimestampRef.current;
+    const hasFreshOrder = newUnconfirmedOrders.some((order) => {
+      if (elapsedSinceMount >= 2500) return true;
+      const createdMs = Date.parse(order.createdAt);
+      return Number.isFinite(createdMs) && Date.now() - createdMs <= 120000;
+    });
+
+    if (hasFreshOrder) {
+      playOrderNotificationSound({
+        orderCount: newUnconfirmedOrders.length,
+        latestOrderNumber: newUnconfirmedOrders[0]?.orderNumber,
+      });
+    }
+  }, [orders, isAdminLoggedIn]);
 
   useEffect(() => {
     document.title = `${settings.storeName} — Jajanan Kekinian & Pemesanan Online`;
@@ -234,6 +353,30 @@ export default function App() {
   useEffect(() => {
     window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
   }, [viewMode, activeAdminTab]);
+
+  // Jika autoplay suara sambutan diblokir browser setelah opening animation,
+  // putar otomatis pada sentuhan/klik pertama di halaman login.
+  useEffect(() => {
+    if (viewMode !== 'auth') {
+      welcomePendingGestureRef.current = false;
+      return;
+    }
+    if (!welcomePendingGestureRef.current || welcomeVoiceSpokenRef.current) {
+      return;
+    }
+    const triggerWelcomeOnGesture = () => {
+      welcomePendingGestureRef.current = false;
+      if (welcomeVoiceSpokenRef.current) return;
+      welcomeVoiceSpokenRef.current = true;
+      playKayyisaVoice('welcome');
+    };
+    window.addEventListener('pointerdown', triggerWelcomeOnGesture, { once: true });
+    window.addEventListener('keydown', triggerWelcomeOnGesture, { once: true });
+    return () => {
+      window.removeEventListener('pointerdown', triggerWelcomeOnGesture);
+      window.removeEventListener('keydown', triggerWelcomeOnGesture);
+    };
+  }, [viewMode]);
 
   useEffect(() => {
     return () => {
@@ -262,15 +405,18 @@ export default function App() {
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
+      if (!user) {
+        firebaseBootSyncedRef.current = false;
+      }
     });
     return () => unsub();
   }, []);
 
-  // Langganan koleksi publik Firestore (produk & pengaturan) dengan merge permanen
+  // Langganan koleksi publik Firestore (produk & pengaturan) dengan merge permanen & pantau status sinkronisasi
   useEffect(() => {
     const unsub = subscribePublicStorefront({
-      onProducts: (cloudProducts) => {
-        const deletedIds = loadDeletedIds();
+      onProducts: (cloudProducts, removedIds) => {
+        const deletedIds = mergeDeletedIds(removedIds);
         setProducts((prev) => {
           const merged = mergeRecordsPermanently(prev, cloudProducts, deletedIds);
           saveProducts(merged);
@@ -284,8 +430,19 @@ export default function App() {
           return merged;
         });
       },
+      onSyncState: ({ hasSnapshot, fromCache }) => {
+        setFirebaseSyncMeta({
+          hasSnapshot,
+          fromCache,
+          error: null,
+        });
+      },
       onError: (err) => {
         console.warn('Public Firestore listener warning:', err.message);
+        setFirebaseSyncMeta((prev) => ({
+          ...prev,
+          error: err.message || 'Gagal terhubung ke Firebase',
+        }));
       },
     });
     return () => unsub();
@@ -297,60 +454,52 @@ export default function App() {
 
     if (isFirebaseAdmin) {
       const unsub = subscribeAdminCloudCollections({
-        onOrders: (cloudOrders) => {
-          if (cloudOrders.length > 0) {
-            const deletedIds = loadDeletedIds();
-            setOrders((prev) => {
-              const merged = mergeRecordsPermanently(
-                prev,
-                cloudOrders,
-                deletedIds
-              ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
-              saveOrders(merged);
-              return merged;
-            });
-          }
+        onOrders: (cloudOrders, removedIds) => {
+          const deletedIds = mergeDeletedIds(removedIds);
+          setOrders((prev) => {
+            const merged = mergeRecordsPermanently(
+              prev,
+              cloudOrders,
+              deletedIds
+            ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+            saveOrders(merged);
+            return merged;
+          });
         },
-        onCustomers: (cloudCustomers) => {
-          if (cloudCustomers.length > 0) {
-            const deletedIds = loadDeletedIds();
-            setCustomers((prev) => {
-              const merged = normalizeCustomerUsernames(
-                mergeRecordsPermanently(prev, cloudCustomers, deletedIds),
-                [credentials.username || 'admin']
-              );
-              saveCustomers(merged);
-              return merged;
-            });
-          }
+        onCustomers: (cloudCustomers, removedIds) => {
+          const deletedIds = mergeDeletedIds(removedIds);
+          setCustomers((prev) => {
+            const merged = normalizeCustomerUsernames(
+              mergeRecordsPermanently(prev, cloudCustomers, deletedIds),
+              [latestDataRef.current.credentials.username || 'admin']
+            );
+            saveCustomers(merged);
+            return merged;
+          });
         },
-        onExpenses: (cloudExpenses) => {
-          if (cloudExpenses.length > 0) {
-            const deletedIds = loadDeletedIds();
-            setExpenses((prev) => {
-              const merged = mergeRecordsPermanently(
-                prev,
-                cloudExpenses,
-                deletedIds
-              );
-              saveExpenses(merged);
-              return merged;
-            });
-          }
+        onExpenses: (cloudExpenses, removedIds) => {
+          const deletedIds = mergeDeletedIds(removedIds);
+          setExpenses((prev) => {
+            const merged = mergeRecordsPermanently(
+              prev,
+              cloudExpenses,
+              deletedIds
+            );
+            saveExpenses(merged);
+            return merged;
+          });
         },
-        onRewardClaims: (cloudClaims) => {
-          if (cloudClaims.length > 0) {
-            const deletedIds = loadDeletedIds();
-            setRewardClaims((prev) => {
-              const merged = mergeRecordsPermanently(
-                prev,
-                cloudClaims,
-                deletedIds
-              );
-              saveRewardClaims(merged);
-              return merged;
-            });
-          }
+        onRewardClaims: (cloudClaims, removedIds) => {
+          const deletedIds = mergeDeletedIds(removedIds);
+          setRewardClaims((prev) => {
+            const merged = mergeRecordsPermanently(
+              prev,
+              cloudClaims,
+              deletedIds
+            );
+            saveRewardClaims(merged);
+            return merged;
+          });
         },
         onError: (err) => {
           console.warn('Admin Firestore listener warning:', err.message);
@@ -361,39 +510,50 @@ export default function App() {
 
     const unsubCustomer = subscribeCustomerCloudCollections(firebaseUser.uid, {
       onOrders: (cloudOrders) => {
-        if (cloudOrders.length > 0) {
-          const deletedIds = loadDeletedIds();
-          setOrders((prev) => {
-            const merged = mergeRecordsPermanently(
-              prev,
-              cloudOrders,
-              deletedIds
-            ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
-            saveOrders(merged);
-            return merged;
-          });
-        }
+        const deletedIds = loadDeletedIds();
+        setOrders((prev) => {
+          const merged = mergeRecordsPermanently(
+            prev,
+            cloudOrders,
+            deletedIds
+          ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+          saveOrders(merged);
+          return merged;
+        });
       },
       onRewardClaims: (cloudClaims) => {
-        if (cloudClaims.length > 0) {
-          const deletedIds = loadDeletedIds();
-          setRewardClaims((prev) => {
-            const merged = mergeRecordsPermanently(
-              prev,
-              cloudClaims,
-              deletedIds
-            );
-            saveRewardClaims(merged);
-            return merged;
-          });
-        }
+        const deletedIds = loadDeletedIds();
+        setRewardClaims((prev) => {
+          const merged = mergeRecordsPermanently(
+            prev,
+            cloudClaims,
+            deletedIds
+          );
+          saveRewardClaims(merged);
+          return merged;
+        });
       },
       onError: (err) => {
         console.warn('Customer Firestore listener warning:', err.message);
       },
     });
     return () => unsubCustomer();
-  }, [firebaseUser, isFirebaseAdmin, credentials.username]);
+  }, [firebaseUser, isFirebaseAdmin]);
+
+  // Otomatis cerminkan data lokal/Spreadsheet ke Firebase saat Admin Cloud aktif
+  useEffect(() => {
+    if (!isFirebaseAdmin || firebaseBootSyncedRef.current) return;
+    firebaseBootSyncedRef.current = true;
+    const snap = latestDataRef.current;
+    void pushAllLocalDataToCloud({
+      products: snap.products,
+      orders: snap.orders,
+      expenses: snap.expenses,
+      customers: snap.customers,
+      rewardClaims: snap.rewardClaims,
+      settings: snap.settings,
+    }).catch((err) => console.warn('Auto Firebase mirror warning:', err));
+  }, [isFirebaseAdmin]);
 
   // Sinkronkan papan peringkat publik jika Admin Firebase sedang login
   useEffect(() => {
@@ -407,115 +567,278 @@ export default function App() {
 
   const handlePullFromSpreadsheet = useCallback(
     async (appsScriptUrl: string): Promise<{ ok: boolean; message: string }> => {
-      const res = await pullDataFromAppsScript(appsScriptUrl);
-      if (!res.ok || !res.data) {
-        return { ok: false, message: res.message };
+      if (activePullPromiseRef.current) {
+        return activePullPromiseRef.current;
       }
 
-      const deletedIds = loadDeletedIds();
-      const remote = res.data;
-
-      if (remote.products && remote.products.length > 0) {
-        setProducts((prev) => {
-          const merged = mergeRecordsPermanently(prev, remote.products!, deletedIds);
-          saveProducts(merged);
-          return merged;
-        });
-      }
-      if (remote.orders && remote.orders.length > 0) {
-        setOrders((prev) => {
-          const merged = mergeRecordsPermanently(
-            prev,
-            remote.orders!,
-            deletedIds
-          ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
-          saveOrders(merged);
-          return merged;
-        });
-      }
-      if (remote.customers && remote.customers.length > 0) {
-        setCustomers((prev) => {
-          const merged = normalizeCustomerUsernames(
-            mergeRecordsPermanently(prev, remote.customers!, deletedIds),
-            [credentials.username || 'admin']
-          );
-          saveCustomers(merged);
-          return merged;
-        });
-      }
-      if (remote.expenses && remote.expenses.length > 0) {
-        setExpenses((prev) => {
-          const merged = mergeRecordsPermanently(prev, remote.expenses!, deletedIds);
-          saveExpenses(merged);
-          return merged;
-        });
-      }
-      if (remote.rewardClaims && remote.rewardClaims.length > 0) {
-        setRewardClaims((prev) => {
-          const merged = mergeRecordsPermanently(
-            prev,
-            remote.rewardClaims!,
-            deletedIds
-          );
-          saveRewardClaims(merged);
-          return merged;
-        });
-      }
-      if (remote.settings || res.spreadsheetUrl) {
-        setSettings((prev) => {
-          const merged = mergeSettingsSafely(prev, {
-            ...(remote.settings || {}),
-            spreadsheetConfig: {
-              ...DEFAULT_SPREADSHEET_CONFIG,
-              ...(prev.spreadsheetConfig || {}),
-              ...(remote.settings?.spreadsheetConfig || {}),
-              appsScriptUrl: appsScriptUrl.trim(),
-              spreadsheetUrl:
-                res.spreadsheetUrl ||
-                remote.settings?.spreadsheetConfig?.spreadsheetUrl ||
-                prev.spreadsheetConfig?.spreadsheetUrl ||
-                '',
-              lastSyncedAt: new Date().toISOString(),
-            },
+      const promise = (async (): Promise<{ ok: boolean; message: string }> => {
+        setSpreadsheetSyncMeta((prev) => ({ ...prev, syncing: true }));
+        const res = await pullDataFromAppsScript(appsScriptUrl);
+        if (!res.ok || !res.data) {
+          setSpreadsheetSyncMeta({
+            syncing: false,
+            lastOk: false,
+            lastError: res.message,
           });
-          saveSettings(merged);
-          return merged;
-        });
-      }
+          return { ok: false, message: res.message };
+        }
 
-      return { ok: true, message: res.message };
+        const remote = res.data;
+        const deletedIds = mergeDeletedIds(remote.deletedIds || []);
+        const deletedSet = new Set(deletedIds);
+        const snap = latestDataRef.current;
+
+        const hasRemoteProducts = Array.isArray(remote.products);
+        const hasRemoteOrders = Array.isArray(remote.orders);
+        const hasRemoteCustomers = Array.isArray(remote.customers);
+        const hasRemoteExpenses = Array.isArray(remote.expenses);
+        const hasRemoteClaims = Array.isArray(remote.rewardClaims);
+
+        const nextProducts = hasRemoteProducts
+          ? mergeRecordsPermanently(snap.products, remote.products!, deletedIds)
+          : snap.products;
+        const nextOrders = hasRemoteOrders
+          ? mergeRecordsPermanently(snap.orders, remote.orders!, deletedIds).sort((a, b) =>
+              b.createdAt > a.createdAt ? 1 : -1
+            )
+          : snap.orders;
+        const nextCustomers = hasRemoteCustomers
+          ? normalizeCustomerUsernames(
+              mergeRecordsPermanently(snap.customers, remote.customers!, deletedIds),
+              [snap.credentials.username || 'admin']
+            )
+          : snap.customers;
+        const nextExpenses = hasRemoteExpenses
+          ? mergeRecordsPermanently(snap.expenses, remote.expenses!, deletedIds)
+          : snap.expenses;
+        const nextClaims = hasRemoteClaims
+          ? mergeRecordsPermanently(snap.rewardClaims, remote.rewardClaims!, deletedIds)
+          : snap.rewardClaims;
+
+        const nextSettings =
+          remote.settings || res.spreadsheetUrl
+            ? mergeSettingsSafely(snap.settings, {
+                ...(remote.settings || {}),
+                spreadsheetConfig: {
+                  ...DEFAULT_SPREADSHEET_CONFIG,
+                  ...(snap.settings.spreadsheetConfig || {}),
+                  ...(remote.settings?.spreadsheetConfig || {}),
+                  appsScriptUrl: appsScriptUrl.trim(),
+                  spreadsheetUrl:
+                    res.spreadsheetUrl ||
+                    remote.settings?.spreadsheetConfig?.spreadsheetUrl ||
+                    snap.settings.spreadsheetConfig?.spreadsheetUrl ||
+                    '',
+                  lastSyncedAt: new Date().toISOString(),
+                },
+              })
+            : snap.settings;
+
+        if (hasRemoteProducts) {
+          saveProducts(nextProducts);
+          setProducts(nextProducts);
+        }
+        if (hasRemoteOrders) {
+          saveOrders(nextOrders);
+          setOrders(nextOrders);
+        }
+        if (hasRemoteCustomers) {
+          saveCustomers(nextCustomers);
+          setCustomers(nextCustomers);
+        }
+        if (hasRemoteExpenses) {
+          saveExpenses(nextExpenses);
+          setExpenses(nextExpenses);
+        }
+        if (hasRemoteClaims) {
+          saveRewardClaims(nextClaims);
+          setRewardClaims(nextClaims);
+        }
+        if (remote.settings || res.spreadsheetUrl) {
+          saveSettings(nextSettings);
+          setSettings(nextSettings);
+        }
+
+        // Jika Admin Firebase Cloud aktif & ada pembaruan baru dari perangkat lain via Spreadsheet,
+        // langsung cerminkan otomatis ke Firebase Firestore tanpa sinkronisasi manual.
+        const remoteHadFreshData =
+          (hasRemoteProducts && hasIncomingUpdates(snap.products, remote.products!, deletedSet)) ||
+          (hasRemoteOrders && hasIncomingUpdates(snap.orders, remote.orders!, deletedSet)) ||
+          (hasRemoteCustomers && hasIncomingUpdates(snap.customers, remote.customers!, deletedSet)) ||
+          (hasRemoteExpenses && hasIncomingUpdates(snap.expenses, remote.expenses!, deletedSet)) ||
+          (hasRemoteClaims && hasIncomingUpdates(snap.rewardClaims, remote.rewardClaims!, deletedSet));
+
+        if (isFirebaseAdminRef.current && remoteHadFreshData) {
+          void pushAllLocalDataToCloud({
+            products: nextProducts,
+            orders: nextOrders,
+            expenses: nextExpenses,
+            customers: nextCustomers,
+            rewardClaims: nextClaims,
+            settings: nextSettings,
+          }).catch((err) => console.warn('Cloud mirror from sheet warning:', err));
+        }
+
+        setSpreadsheetSyncMeta({
+          syncing: false,
+          lastOk: true,
+          lastError: null,
+        });
+        return { ok: true, message: res.message };
+      })();
+
+      activePullPromiseRef.current = promise;
+      try {
+        return await promise;
+      } finally {
+        if (activePullPromiseRef.current === promise) {
+          activePullPromiseRef.current = null;
+        }
+      }
     },
-    [credentials.username]
+    []
   );
 
-  // Tarik otomatis data Spreadsheet & Apps Script saat pertama kali diakses / deploy Netlify
+  const activeAppsScriptUrl = settings.spreadsheetConfig?.appsScriptUrl?.trim() || '';
+
+  // Sinkronisasi otomatis & realtime dari Spreadsheet / Google Apps Script
+  // saat pertama kali dibuka (termasuk di Netlify), fokus tab, pindah halaman, dan polling berkala
   useEffect(() => {
-    const url = settings.spreadsheetConfig?.appsScriptUrl?.trim() || '';
-    if (!isValidAppsScriptUrl(url) || pulledSheetUrlsRef.current.has(url)) {
-      return;
+    if (!isValidAppsScriptUrl(activeAppsScriptUrl)) return;
+
+    void handlePullFromSpreadsheet(activeAppsScriptUrl);
+
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void handlePullFromSpreadsheet(activeAppsScriptUrl);
+      }
+    };
+
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void handlePullFromSpreadsheet(activeAppsScriptUrl);
+      }
+    }, 8000);
+
+    return () => {
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      window.clearInterval(intervalId);
+    };
+  }, [activeAppsScriptUrl, handlePullFromSpreadsheet]);
+
+  // Tarik pembaruan cepat saat membuka Login, Admin Panel, atau berpindah tab Admin
+  useEffect(() => {
+    if (!isValidAppsScriptUrl(activeAppsScriptUrl)) return;
+    if (viewMode === 'auth' || viewMode === 'admin' || viewMode === 'customer-account') {
+      void handlePullFromSpreadsheet(activeAppsScriptUrl);
     }
-    pulledSheetUrlsRef.current.add(url);
-    void handlePullFromSpreadsheet(url);
-  }, [settings.spreadsheetConfig?.appsScriptUrl, handlePullFromSpreadsheet]);
+  }, [activeAppsScriptUrl, viewMode, activeAdminTab, handlePullFromSpreadsheet]);
 
   const triggerAutoSpreadsheetSync = useCallback(
     (overrides?: Partial<typeof latestDataRef.current>) => {
-      const snap = { ...latestDataRef.current, ...overrides };
-      const sheetConfig = snap.settings.spreadsheetConfig;
+      const initialSnap = { ...latestDataRef.current, ...overrides };
+      const sheetConfig = initialSnap.settings.spreadsheetConfig;
       if (!sheetConfig?.autoSync || !isValidAppsScriptUrl(sheetConfig.appsScriptUrl)) {
         return;
       }
-      void syncDataToAppsScript(sheetConfig.appsScriptUrl, {
-        action: 'sync_all',
-        syncedAt: new Date().toISOString(),
-        storeName: snap.settings.storeName,
-        products: snap.products,
-        orders: snap.orders,
-        customers: snap.customers,
-        expenses: snap.expenses,
-        rewardClaims: snap.rewardClaims,
-        settings: snap.settings,
-      });
+
+      const targetUrl = sheetConfig.appsScriptUrl.trim();
+      void (async () => {
+        // Tarik & gabung data terbaru terlebih dahulu agar pendaftaran/pesanan dari device lain tidak tertimpa
+        const pullRes = await pullDataFromAppsScript(targetUrl, 4500);
+        const snap = { ...latestDataRef.current, ...overrides };
+        let mergedProducts = snap.products;
+        let mergedOrders = snap.orders;
+        let mergedCustomers = snap.customers;
+        let mergedExpenses = snap.expenses;
+        let mergedClaims = snap.rewardClaims;
+        let mergedSettings = snap.settings;
+
+        if (pullRes.ok && pullRes.data) {
+          const remote = pullRes.data;
+          const deletedIds = mergeDeletedIds(remote.deletedIds || []);
+
+          if (Array.isArray(remote.products)) {
+            mergedProducts = mergeRecordsPermanently(
+              remote.products,
+              snap.products,
+              deletedIds
+            );
+            if (!overrides?.products) {
+              saveProducts(mergedProducts);
+              setProducts(mergedProducts);
+            }
+          }
+          if (Array.isArray(remote.orders)) {
+            mergedOrders = mergeRecordsPermanently(
+              remote.orders,
+              snap.orders,
+              deletedIds
+            ).sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+            if (!overrides?.orders) {
+              saveOrders(mergedOrders);
+              setOrders(mergedOrders);
+            }
+          }
+          if (Array.isArray(remote.customers)) {
+            mergedCustomers = normalizeCustomerUsernames(
+              mergeRecordsPermanently(remote.customers, snap.customers, deletedIds),
+              [snap.credentials.username || 'admin']
+            );
+            if (!overrides?.customers) {
+              saveCustomers(mergedCustomers);
+              setCustomers(mergedCustomers);
+            }
+          }
+          if (Array.isArray(remote.expenses)) {
+            mergedExpenses = mergeRecordsPermanently(
+              remote.expenses,
+              snap.expenses,
+              deletedIds
+            );
+            if (!overrides?.expenses) {
+              saveExpenses(mergedExpenses);
+              setExpenses(mergedExpenses);
+            }
+          }
+          if (Array.isArray(remote.rewardClaims)) {
+            mergedClaims = mergeRecordsPermanently(
+              remote.rewardClaims,
+              snap.rewardClaims,
+              deletedIds
+            );
+            if (!overrides?.rewardClaims) {
+              saveRewardClaims(mergedClaims);
+              setRewardClaims(mergedClaims);
+            }
+          }
+          if (remote.settings) {
+            mergedSettings = mergeSettingsSafely(snap.settings, remote.settings);
+          }
+        }
+
+        setSpreadsheetSyncMeta((prev) => ({ ...prev, syncing: true }));
+        const pushRes = await syncDataToAppsScript(targetUrl, {
+          action: 'sync_all',
+          syncedAt: new Date().toISOString(),
+          storeName: mergedSettings.storeName,
+          products: mergedProducts,
+          orders: mergedOrders,
+          customers: mergedCustomers,
+          expenses: mergedExpenses,
+          rewardClaims: mergedClaims,
+          deletedIds: loadDeletedIds(),
+          settings: mergedSettings,
+        });
+        setSpreadsheetSyncMeta({
+          syncing: false,
+          lastOk: pushRes.ok,
+          lastError: pushRes.ok ? null : pushRes.message,
+        });
+      })();
     },
     []
   );
@@ -526,7 +849,15 @@ export default function App() {
     } else if (loggedInCustomer) {
       setViewMode('storefront');
     } else {
+      welcomeVoiceSpokenRef.current = false;
+      welcomePendingGestureRef.current = true;
       setViewMode('auth');
+      playKayyisaVoice('welcome', {
+        onStarted: () => {
+          welcomeVoiceSpokenRef.current = true;
+          welcomePendingGestureRef.current = false;
+        },
+      });
     }
   };
 
@@ -558,7 +889,7 @@ export default function App() {
     const { subtotal, totalHpp } = calculateCartTotals(cart);
     const now = new Date().toISOString();
     const newOrder: Order = {
-      id: `ord-${Date.now()}`,
+      id: generateEntityId('ord'),
       orderNumber: generateOrderNumber(orders),
       customerId: loggedInCustomer?.id,
       customerUid: firebaseUser?.uid,
@@ -579,6 +910,7 @@ export default function App() {
     };
 
     const nextOrders = [newOrder, ...orders];
+    latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
     setOrders(nextOrders);
     saveOrders(nextOrders);
 
@@ -592,6 +924,7 @@ export default function App() {
     setCart([]);
     setIsCartOpen(false);
     setLatestOnlineOrder(newOrder);
+    playKayyisaVoice('order_confirmed');
 
     const storeWa = normalizeWhatsAppNumber(settings.whatsappNumber);
     if (storeWa) {
@@ -635,6 +968,7 @@ export default function App() {
       updatedAt: newCustomer.updatedAt || now,
     };
     const nextCustomers = [customerWithUid, ...customers];
+    latestDataRef.current = { ...latestDataRef.current, customers: nextCustomers };
     setCustomers(nextCustomers);
     saveCustomers(nextCustomers);
 
@@ -658,6 +992,7 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
     const nextCustomers = customers.map((c) => (c.id === stamped.id ? stamped : c));
+    latestDataRef.current = { ...latestDataRef.current, customers: nextCustomers };
     setCustomers(nextCustomers);
     saveCustomers(nextCustomers);
 
@@ -669,9 +1004,28 @@ export default function App() {
     triggerAutoSpreadsheetSync({ customers: nextCustomers });
   };
 
+  const handleResetCustomerPassword = (customerId: string, newPassword: string) => {
+    const now = new Date().toISOString();
+    const nextCustomers = customers.map((c) =>
+      c.id === customerId ? { ...c, password: newPassword, updatedAt: now } : c
+    );
+    latestDataRef.current = { ...latestDataRef.current, customers: nextCustomers };
+    setCustomers(nextCustomers);
+    saveCustomers(nextCustomers);
+
+    const updatedCustomer = nextCustomers.find((c) => c.id === customerId);
+    if (firebaseUser && updatedCustomer) {
+      void saveCustomerToCloud(updatedCustomer).catch((err) =>
+        console.warn('Cloud password reset warning:', err)
+      );
+    }
+    triggerAutoSpreadsheetSync({ customers: nextCustomers });
+  };
+
   const handleDeleteCustomer = (customerId: string) => {
     addDeletedId(customerId);
     const nextCustomers = customers.filter((c) => c.id !== customerId);
+    latestDataRef.current = { ...latestDataRef.current, customers: nextCustomers };
     setCustomers(nextCustomers);
     saveCustomers(nextCustomers);
     if (customerSessionId === customerId) {
@@ -697,7 +1051,7 @@ export default function App() {
     if (!check.allowed || !loggedInCustomer) return;
 
     const newClaim: RewardClaim = {
-      id: `claim-${Date.now()}`,
+      id: generateEntityId('claim'),
       monthKey: winner.monthKey,
       rank: winner.rank,
       customerId: loggedInCustomer.id,
@@ -714,6 +1068,7 @@ export default function App() {
     };
 
     const nextClaims = [newClaim, ...rewardClaims];
+    latestDataRef.current = { ...latestDataRef.current, rewardClaims: nextClaims };
     setRewardClaims(nextClaims);
     saveRewardClaims(nextClaims);
 
@@ -751,6 +1106,7 @@ export default function App() {
       updatedAt: newOrder.updatedAt || now,
     };
     const nextOrders = [enrichedOrder, ...orders];
+    latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
     setOrders(nextOrders);
     saveOrders(nextOrders);
 
@@ -767,6 +1123,7 @@ export default function App() {
     const nextOrders = orders.map((o) =>
       o.id === orderId ? { ...o, status: nextStatus, updatedAt: now } : o
     );
+    latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
     setOrders(nextOrders);
     saveOrders(nextOrders);
 
@@ -782,6 +1139,7 @@ export default function App() {
   const handleDeleteOrder = (orderId: string) => {
     addDeletedId(orderId);
     const nextOrders = orders.filter((o) => o.id !== orderId);
+    latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
     setOrders(nextOrders);
     saveOrders(nextOrders);
 
@@ -802,6 +1160,7 @@ export default function App() {
     const nextProducts = exists
       ? products.map((p) => (p.id === stamped.id ? stamped : p))
       : [stamped, ...products];
+    latestDataRef.current = { ...latestDataRef.current, products: nextProducts };
     setProducts(nextProducts);
     saveProducts(nextProducts);
 
@@ -813,9 +1172,31 @@ export default function App() {
     triggerAutoSpreadsheetSync({ products: nextProducts });
   };
 
+  const handleSaveProductsBulk = (newProducts: Product[]) => {
+    if (newProducts.length === 0) return;
+    const now = new Date().toISOString();
+    const stampedList = newProducts.map((p) => ({
+      ...p,
+      createdAt: p.createdAt || now,
+      updatedAt: p.updatedAt || now,
+    }));
+    const nextProducts = [...stampedList, ...products];
+    latestDataRef.current = { ...latestDataRef.current, products: nextProducts };
+    setProducts(nextProducts);
+    saveProducts(nextProducts);
+
+    if (isFirebaseAdmin) {
+      void Promise.all(stampedList.map((p) => saveProductToCloud(p))).catch((err) =>
+        console.warn('Cloud bulk product save warning:', err)
+      );
+    }
+    triggerAutoSpreadsheetSync({ products: nextProducts });
+  };
+
   const handleDeleteProduct = (productId: string) => {
     addDeletedId(productId);
     const nextProducts = products.filter((p) => p.id !== productId);
+    latestDataRef.current = { ...latestDataRef.current, products: nextProducts };
     setProducts(nextProducts);
     saveProducts(nextProducts);
 
@@ -833,6 +1214,7 @@ export default function App() {
       updatedAt: new Date().toISOString(),
     };
     const nextExpenses = [stamped, ...expenses];
+    latestDataRef.current = { ...latestDataRef.current, expenses: nextExpenses };
     setExpenses(nextExpenses);
     saveExpenses(nextExpenses);
 
@@ -847,6 +1229,7 @@ export default function App() {
   const handleDeleteExpense = (expenseId: string) => {
     addDeletedId(expenseId);
     const nextExpenses = expenses.filter((e) => e.id !== expenseId);
+    latestDataRef.current = { ...latestDataRef.current, expenses: nextExpenses };
     setExpenses(nextExpenses);
     saveExpenses(nextExpenses);
 
@@ -861,8 +1244,9 @@ export default function App() {
   const handleSaveSettings = (nextSettings: StoreSettings) => {
     const stamped: StoreSettings = {
       ...nextSettings,
-      updatedAt: nextSettings.updatedAt || new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
     };
+    latestDataRef.current = { ...latestDataRef.current, settings: stamped };
     setSettings(stamped);
     saveSettings(stamped);
 
@@ -938,6 +1322,30 @@ export default function App() {
     config: SpreadsheetSyncConfig
   ): Promise<{ ok: boolean; message: string }> => {
     const now = new Date().toISOString();
+    const pullRes = await pullDataFromAppsScript(config.appsScriptUrl, 5000);
+    const deletedIds = mergeDeletedIds(pullRes.data?.deletedIds || []);
+
+    const mergedProducts = Array.isArray(pullRes.data?.products)
+      ? mergeRecordsPermanently(pullRes.data!.products!, products, deletedIds)
+      : products;
+    const mergedOrders = Array.isArray(pullRes.data?.orders)
+      ? mergeRecordsPermanently(pullRes.data!.orders!, orders, deletedIds).sort((a, b) =>
+          b.createdAt > a.createdAt ? 1 : -1
+        )
+      : orders;
+    const mergedCustomers = Array.isArray(pullRes.data?.customers)
+      ? normalizeCustomerUsernames(
+          mergeRecordsPermanently(pullRes.data!.customers!, customers, deletedIds),
+          [credentials.username || 'admin']
+        )
+      : customers;
+    const mergedExpenses = Array.isArray(pullRes.data?.expenses)
+      ? mergeRecordsPermanently(pullRes.data!.expenses!, expenses, deletedIds)
+      : expenses;
+    const mergedClaims = Array.isArray(pullRes.data?.rewardClaims)
+      ? mergeRecordsPermanently(pullRes.data!.rewardClaims!, rewardClaims, deletedIds)
+      : rewardClaims;
+
     const nextSettings: StoreSettings = {
       ...settings,
       updatedAt: now,
@@ -946,28 +1354,72 @@ export default function App() {
         lastSyncedAt: now,
       },
     };
+
     const result = await syncDataToAppsScript(config.appsScriptUrl, {
       action: 'sync_all',
       syncedAt: now,
       storeName: nextSettings.storeName,
-      products,
-      orders,
-      customers,
-      expenses,
-      rewardClaims,
+      products: mergedProducts,
+      orders: mergedOrders,
+      customers: mergedCustomers,
+      expenses: mergedExpenses,
+      rewardClaims: mergedClaims,
+      deletedIds,
       settings: nextSettings,
     });
     if (result.ok) {
+      setProducts(mergedProducts);
+      saveProducts(mergedProducts);
+      setOrders(mergedOrders);
+      saveOrders(mergedOrders);
+      setCustomers(mergedCustomers);
+      saveCustomers(mergedCustomers);
+      setExpenses(mergedExpenses);
+      saveExpenses(mergedExpenses);
+      setRewardClaims(mergedClaims);
+      saveRewardClaims(mergedClaims);
       setSettings(nextSettings);
       saveSettings(nextSettings);
       if (isFirebaseAdmin) {
-        void saveSettingsToCloud(nextSettings).catch((err) =>
-          console.warn('Cloud settings save warning:', err)
-        );
+        void pushAllLocalDataToCloud({
+          products: mergedProducts,
+          orders: mergedOrders,
+          expenses: mergedExpenses,
+          customers: mergedCustomers,
+          rewardClaims: mergedClaims,
+          settings: nextSettings,
+        }).catch((err) => console.warn('Cloud settings save warning:', err));
       }
     }
+    setSpreadsheetSyncMeta({
+      syncing: false,
+      lastOk: result.ok,
+      lastError: result.ok ? null : result.message,
+    });
     return result;
   };
+
+  const syncStatus = useMemo(
+    () =>
+      computeSyncConnectionStatus({
+        browserOnline,
+        firebaseHasSnapshot: firebaseSyncMeta.hasSnapshot,
+        firebaseFromCache: firebaseSyncMeta.fromCache,
+        firebaseError: firebaseSyncMeta.error,
+        hasValidAppsScriptUrl: isValidAppsScriptUrl(activeAppsScriptUrl),
+        spreadsheetSyncing: spreadsheetSyncMeta.syncing,
+        spreadsheetLastOk: spreadsheetSyncMeta.lastOk,
+        spreadsheetLastError: spreadsheetSyncMeta.lastError,
+        lastSyncedAt: settings.spreadsheetConfig?.lastSyncedAt,
+      }),
+    [
+      browserOnline,
+      firebaseSyncMeta,
+      activeAppsScriptUrl,
+      spreadsheetSyncMeta,
+      settings.spreadsheetConfig?.lastSyncedAt,
+    ]
+  );
 
   const pendingOrderCount = orders.filter(
     (o) => o.status === 'Menunggu Konfirmasi'
@@ -990,11 +1442,13 @@ export default function App() {
           onAdminLoginSuccess={handleAdminLoginSuccess}
           onCustomerLoginSuccess={handleCustomerLoginSuccess}
           onRegisterCustomer={handleRegisterCustomer}
+          onResetCustomerPassword={handleResetCustomerPassword}
         />
       )}
 
       {viewMode === 'customer-account' && loggedInCustomer && (
         <CustomerAccountView
+          key={loggedInCustomer.id}
           customer={loggedInCustomer}
           allCustomers={customers}
           orders={orders}
@@ -1015,6 +1469,7 @@ export default function App() {
           pendingOrderCount={pendingOrderCount}
           customerCount={customers.length}
           settings={settings}
+          syncStatus={syncStatus}
           onGoToStorefront={() => setViewMode('storefront')}
           onLogout={handleAdminLogout}
         >
@@ -1023,6 +1478,7 @@ export default function App() {
               orders={orders}
               expenses={expenses}
               onNavigateTab={setActiveAdminTab}
+              onUpdateOrderStatus={handleUpdateOrderStatus}
             />
           )}
           {activeAdminTab === 'pos' && (
@@ -1058,7 +1514,9 @@ export default function App() {
               products={products}
               orders={orders}
               expenses={expenses}
+              settings={settings}
               onSaveProduct={handleSaveProduct}
+              onSaveProductsBulk={handleSaveProductsBulk}
               onDeleteProduct={handleDeleteProduct}
               onAddExpense={handleAddExpense}
               onDeleteExpense={handleDeleteExpense}
@@ -1096,6 +1554,7 @@ export default function App() {
           products={products}
           settings={settings}
           cart={cart}
+          syncStatus={syncStatus}
           onAddToCart={handleAddToCart}
           onUpdateCartQty={handleUpdateCartQty}
           onOpenCart={() => setIsCartOpen(true)}

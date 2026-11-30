@@ -12,6 +12,7 @@ import {
 import type { CustomerAccount, Order, Product } from '../types';
 import {
   authenticateUnifiedLogin,
+  buildBulkProducts,
   buildWhatsAppReceiptText,
   buildWhatsAppUrl,
   calculateCartTotals,
@@ -21,6 +22,8 @@ import {
   calculateTopBuyers,
   canCustomerClaimWinnerReward,
   doesCustomerMatchWinner,
+  filterByPeriod,
+  generateEntityId,
   generateFinancialCsv,
   generateOrderNumber,
   generateRewardVoucherCode,
@@ -36,6 +39,7 @@ import {
   validateCheckoutForm,
   validateCustomerRegistration,
   validatePosOrderInput,
+  verifyForgotPasswordIdentity,
 } from './business';
 
 const SAMPLE_PRODUCT: Product = {
@@ -435,3 +439,86 @@ test('Apps Script URL validation, financial summary, and CSV export work reliabl
     true
   );
 });
+
+test('verifyForgotPasswordIdentity matches username + phone strictly', () => {
+  const matched = verifyForgotPasswordIdentity(
+    '@NadiaAzzahra',
+    '0812-8899-0011',
+    SAMPLE_CUSTOMERS
+  );
+  assert.equal(matched?.id, 'cust-nadia');
+
+  const wrongPhone = verifyForgotPasswordIdentity(
+    'nadiaazzahra',
+    '081377665544',
+    SAMPLE_CUSTOMERS
+  );
+  assert.equal(wrongPhone, null);
+
+  const wrongUser = verifyForgotPasswordIdentity(
+    'tidakada',
+    '081288990011',
+    SAMPLE_CUSTOMERS
+  );
+  assert.equal(wrongUser, null);
+});
+
+test('buildBulkProducts validates collective rows and generates unique IDs', () => {
+  const res = buildBulkProducts(
+    [
+      {
+        name: 'Risol Mayo',
+        category: 'Makanan',
+        costPrice: '3500',
+        price: '6000',
+        description: 'Isi smoked beef dan telur',
+      },
+      { name: '', category: 'Makanan', costPrice: '', price: '' }, // blank skipped
+      {
+        name: 'Es Teh Manis',
+        category: 'Minuman',
+        costPrice: 1500,
+        price: 5000,
+      },
+      {
+        name: 'A',
+        category: 'Makanan',
+        costPrice: 1000,
+        price: 0,
+      },
+    ],
+    '2026-11-30T10:00:00.000Z'
+  );
+
+  assert.equal(res.validProducts.length, 2);
+  assert.equal(res.errors.length, 1);
+  assert.notEqual(res.validProducts[0].id, res.validProducts[1].id);
+  assert.equal(res.validProducts[1].category, 'Minuman');
+
+  const ids = new Set(Array.from({ length: 20 }, () => generateEntityId('prod')));
+  assert.equal(ids.size, 20);
+});
+
+test('filterByPeriod filters orders accurately by today, month, and custom range', () => {
+  const now = new Date(2026, 10, 21, 12, 0, 0);
+  const todayOrders = filterByPeriod(SAMPLE_ORDERS, (o) => o.createdAt, 'today', undefined, now);
+  assert.equal(todayOrders.length, 1);
+  assert.equal(todayOrders[0].id, 'o2');
+
+  const monthOrders = filterByPeriod(SAMPLE_ORDERS, (o) => o.createdAt, 'month', undefined, now);
+  assert.equal(monthOrders.length, 4);
+
+  const customOrders = filterByPeriod(
+    SAMPLE_ORDERS,
+    (o) => o.createdAt,
+    'custom',
+    { start: '2026-11-21', end: '2026-11-22' },
+    now
+  );
+  assert.equal(customOrders.length, 2);
+  assert.deepEqual(
+    customOrders.map((o) => o.id),
+    ['o2', 'o3']
+  );
+});
+

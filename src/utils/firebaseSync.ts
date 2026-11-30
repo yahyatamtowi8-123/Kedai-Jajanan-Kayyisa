@@ -303,17 +303,42 @@ export async function pushAllLocalDataToCloud(data: {
 }
 
 export function subscribePublicStorefront(callbacks: {
-  onProducts: (products: Product[]) => void;
+  onProducts: (products: Product[], removedIds: string[]) => void;
   onSettings: (settings: StoreSettings) => void;
+  onSyncState?: (state: { hasSnapshot: boolean; fromCache: boolean }) => void;
   onError?: (err: Error) => void;
 }): Unsubscribe {
+  let hasInitialProducts = false;
+  let productsFromCache = true;
+  let settingsFromCache = true;
+  let hasProductsSnap = false;
+  let hasSettingsSnap = false;
+
+  const emitSyncState = () => {
+    callbacks.onSyncState?.({
+      hasSnapshot: hasProductsSnap || hasSettingsSnap,
+      fromCache:
+        (hasProductsSnap ? productsFromCache : true) &&
+        (hasSettingsSnap ? settingsFromCache : true),
+    });
+  };
+
   const unsubProducts = onSnapshot(
     collection(db, 'products'),
+    { includeMetadataChanges: true },
     (snap) => {
-      if (!snap.empty) {
-        const items = snap.docs.map((d) => d.data() as Product);
-        callbacks.onProducts(items);
-      }
+      hasProductsSnap = true;
+      productsFromCache = snap.metadata.fromCache;
+      emitSyncState();
+      const removedIds = hasInitialProducts
+        ? snap
+            .docChanges()
+            .filter((ch) => ch.type === 'removed')
+            .map((ch) => ch.doc.id)
+        : [];
+      hasInitialProducts = true;
+      const items = snap.docs.map((d) => d.data() as Product);
+      callbacks.onProducts(items, removedIds);
     },
     (error) => {
       try {
@@ -326,7 +351,11 @@ export function subscribePublicStorefront(callbacks: {
 
   const unsubSettings = onSnapshot(
     doc(db, 'settings', 'store'),
+    { includeMetadataChanges: true },
     (snap) => {
+      hasSettingsSnap = true;
+      settingsFromCache = snap.metadata.fromCache;
+      emitSyncState();
       if (snap.exists()) {
         callbacks.onSettings(snap.data() as StoreSettings);
       }
@@ -347,16 +376,31 @@ export function subscribePublicStorefront(callbacks: {
 }
 
 export function subscribeAdminCloudCollections(callbacks: {
-  onOrders: (orders: Order[]) => void;
-  onCustomers: (customers: CustomerAccount[]) => void;
-  onExpenses: (expenses: Expense[]) => void;
-  onRewardClaims: (claims: RewardClaim[]) => void;
+  onOrders: (orders: Order[], removedIds: string[]) => void;
+  onCustomers: (customers: CustomerAccount[], removedIds: string[]) => void;
+  onExpenses: (expenses: Expense[], removedIds: string[]) => void;
+  onRewardClaims: (claims: RewardClaim[], removedIds: string[]) => void;
   onError?: (err: Error) => void;
 }): Unsubscribe {
+  let hasInitialOrders = false;
+  let hasInitialCustomers = false;
+  let hasInitialExpenses = false;
+  let hasInitialClaims = false;
+
   const unsubOrders = onSnapshot(
     collection(db, 'orders'),
     (snap) => {
-      callbacks.onOrders(snap.docs.map((d) => d.data() as Order));
+      const removedIds = hasInitialOrders
+        ? snap
+            .docChanges()
+            .filter((ch) => ch.type === 'removed')
+            .map((ch) => ch.doc.id)
+        : [];
+      hasInitialOrders = true;
+      callbacks.onOrders(
+        snap.docs.map((d) => d.data() as Order),
+        removedIds
+      );
     },
     (error) => {
       try {
@@ -370,7 +414,17 @@ export function subscribeAdminCloudCollections(callbacks: {
   const unsubCustomers = onSnapshot(
     collection(db, 'customers'),
     (snap) => {
-      callbacks.onCustomers(snap.docs.map((d) => d.data() as CustomerAccount));
+      const removedIds = hasInitialCustomers
+        ? snap
+            .docChanges()
+            .filter((ch) => ch.type === 'removed')
+            .map((ch) => ch.doc.id)
+        : [];
+      hasInitialCustomers = true;
+      callbacks.onCustomers(
+        snap.docs.map((d) => d.data() as CustomerAccount),
+        removedIds
+      );
     },
     (error) => {
       try {
@@ -384,7 +438,17 @@ export function subscribeAdminCloudCollections(callbacks: {
   const unsubExpenses = onSnapshot(
     collection(db, 'expenses'),
     (snap) => {
-      callbacks.onExpenses(snap.docs.map((d) => d.data() as Expense));
+      const removedIds = hasInitialExpenses
+        ? snap
+            .docChanges()
+            .filter((ch) => ch.type === 'removed')
+            .map((ch) => ch.doc.id)
+        : [];
+      hasInitialExpenses = true;
+      callbacks.onExpenses(
+        snap.docs.map((d) => d.data() as Expense),
+        removedIds
+      );
     },
     (error) => {
       try {
@@ -398,7 +462,17 @@ export function subscribeAdminCloudCollections(callbacks: {
   const unsubClaims = onSnapshot(
     collection(db, 'reward_claims'),
     (snap) => {
-      callbacks.onRewardClaims(snap.docs.map((d) => d.data() as RewardClaim));
+      const removedIds = hasInitialClaims
+        ? snap
+            .docChanges()
+            .filter((ch) => ch.type === 'removed')
+            .map((ch) => ch.doc.id)
+        : [];
+      hasInitialClaims = true;
+      callbacks.onRewardClaims(
+        snap.docs.map((d) => d.data() as RewardClaim),
+        removedIds
+      );
     },
     (error) => {
       try {

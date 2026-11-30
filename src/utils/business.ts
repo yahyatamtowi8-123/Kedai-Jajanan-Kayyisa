@@ -9,6 +9,8 @@ import type {
   OrderItem,
   OrderType,
   PeriodFilter,
+  Product,
+  ProductCategory,
   RewardClaim,
   RewardPrize,
   RewardSettings,
@@ -16,6 +18,14 @@ import type {
   StoreSettings,
 } from '../types';
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey } from './format';
+
+let entityCounter = 0;
+
+export function generateEntityId(prefix: string): string {
+  entityCounter = (entityCounter + 1) % 10000;
+  const rand = Math.random().toString(36).slice(2, 6);
+  return `${prefix}-${Date.now()}-${String(entityCounter).padStart(3, '0')}${rand}`;
+}
 
 export function calculateCartTotals(items: CartItem[]): {
   subtotal: number;
@@ -307,6 +317,91 @@ export function authenticateUnifiedLogin(
   }
 
   return null;
+}
+
+export function verifyForgotPasswordIdentity(
+  username: string,
+  phone: string,
+  customers: CustomerAccount[]
+): CustomerAccount | null {
+  const cleanUser = username.trim().toLowerCase().replace(/^@+/, '');
+  const normalizedPhone = normalizeWhatsAppNumber(phone);
+  if (!cleanUser || normalizedPhone.length < 10) return null;
+
+  return (
+    customers.find((c) => {
+      const custUser = (c.username || '').trim().toLowerCase();
+      const custPhone = normalizeWhatsAppNumber(c.phone);
+      return custUser === cleanUser && custPhone === normalizedPhone;
+    }) || null
+  );
+}
+
+export interface BulkProductRowInput {
+  name: string;
+  category: ProductCategory;
+  costPrice: string | number;
+  price: string | number;
+  available?: boolean;
+  description?: string;
+}
+
+export function buildBulkProducts(
+  rows: BulkProductRowInput[],
+  nowIso: string = new Date().toISOString()
+): { validProducts: Product[]; errors: string[] } {
+  const validProducts: Product[] = [];
+  const errors: string[] = [];
+
+  rows.forEach((row, index) => {
+    const name = String(row.name || '').trim();
+    const costRaw = String(row.costPrice ?? '').trim();
+    const priceRaw = String(row.price ?? '').trim();
+    const desc = String(row.description || '').trim();
+
+    // Lewati baris yang benar-benar kosong
+    if (!name && !costRaw && !priceRaw && !desc) {
+      return;
+    }
+
+    const rowNum = index + 1;
+    if (!name || name.length < 2) {
+      errors.push(`Baris ${rowNum}: Nama produk minimal 2 karakter.`);
+      return;
+    }
+
+    const cost = costRaw === '' ? 0 : Number(costRaw);
+    const sell = Number(priceRaw);
+
+    if (!Number.isFinite(cost) || cost < 0) {
+      errors.push(`Baris ${rowNum} (${name}): Harga modal / HPP tidak valid.`);
+      return;
+    }
+    if (!Number.isFinite(sell) || sell <= 0) {
+      errors.push(`Baris ${rowNum} (${name}): Harga jual harus lebih dari 0.`);
+      return;
+    }
+
+    validProducts.push({
+      id: generateEntityId('prod'),
+      name,
+      category: row.category === 'Minuman' ? 'Minuman' : 'Makanan',
+      description:
+        desc || 'Jajanan spesial Kedai Jajanan Kayyisa yang dibuat segar setiap hari.',
+      costPrice: Math.round(cost),
+      price: Math.round(sell),
+      available: row.available !== false,
+      artworkId: 'default_snack',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    });
+  });
+
+  if (validProducts.length === 0 && errors.length === 0) {
+    errors.push('Isi minimal 1 baris produk yang lengkap terlebih dahulu.');
+  }
+
+  return { validProducts, errors };
 }
 
 export function buildWhatsAppReceiptText(order: Order, settings: StoreSettings): string {

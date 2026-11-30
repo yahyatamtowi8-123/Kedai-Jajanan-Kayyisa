@@ -2,27 +2,47 @@ import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Banknote,
+  Bell,
+  BellRing,
+  CheckCircle2,
   Clock,
   ShoppingBag,
   TrendingUp,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import type { Expense, Order } from '../../types';
+import type { Expense, Order, OrderStatus } from '../../types';
 import {
   calculateFinancialSummary,
   calculateSevenDaySales,
   filterByPeriod,
 } from '../../utils/business';
 import { formatDateTime, formatRupiah } from '../../utils/format';
+import { getDashboardOrderAlerts } from '../../utils/syncStatus';
+import {
+  isNotificationSoundMuted,
+  playOrderNotificationSound,
+  setNotificationSoundMuted,
+} from '../../utils/voice';
 import type { AdminTabId } from './AdminLayout';
 
 interface DashboardTabProps {
   orders: Order[];
   expenses: Expense[];
   onNavigateTab: (tab: AdminTabId) => void;
+  onUpdateOrderStatus?: (orderId: string, nextStatus: OrderStatus) => void;
 }
 
-export function DashboardTab({ orders, expenses, onNavigateTab }: DashboardTabProps) {
+export function DashboardTab({
+  orders,
+  expenses,
+  onNavigateTab,
+  onUpdateOrderStatus,
+}: DashboardTabProps) {
   const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
+  const [notifMuted, setNotifMuted] = useState<boolean>(() =>
+    isNotificationSoundMuted()
+  );
 
   const todaySummary = useMemo(() => {
     const todayOrders = filterByPeriod(orders, (o) => o.createdAt, 'today');
@@ -35,15 +55,7 @@ export function DashboardTab({ orders, expenses, onNavigateTab }: DashboardTabPr
     [orders, expenses]
   );
 
-  const pendingCount = useMemo(
-    () => orders.filter((o) => o.status === 'Menunggu Konfirmasi').length,
-    [orders]
-  );
-
-  const todayOrderCount = useMemo(
-    () => filterByPeriod(orders, (o) => o.createdAt, 'today').length,
-    [orders]
-  );
+  const alerts = useMemo(() => getDashboardOrderAlerts(orders), [orders]);
 
   const sevenDayData = useMemo(() => calculateSevenDaySales(orders), [orders]);
   const maxOmzet = useMemo(
@@ -63,8 +75,187 @@ export function DashboardTab({ orders, expenses, onNavigateTab }: DashboardTabPr
     sevenDayData.find((p) => p.dateKey === hoveredDayKey) ||
     sevenDayData[sevenDayData.length - 1];
 
+  const handleToggleNotifSound = () => {
+    const nextMuted = !notifMuted;
+    setNotifMuted(nextMuted);
+    setNotificationSoundMuted(nextMuted);
+    if (!nextMuted) {
+      playOrderNotificationSound({
+        force: true,
+        orderCount: alerts.unconfirmedCount || 1,
+        latestOrderNumber: alerts.unconfirmedOrders[0]?.orderNumber,
+      });
+    }
+  };
+
+  const handleTestNotifSound = () => {
+    playOrderNotificationSound({
+      force: true,
+      orderCount: alerts.unconfirmedCount || 1,
+      latestOrderNumber: alerts.unconfirmedOrders[0]?.orderNumber,
+    });
+  };
+
   return (
     <div className="space-y-6">
+      {/* Bilah Notifikasi Realtime Pesanan Masuk & Belum Dikonfirmasi */}
+      <section
+        aria-label="Notifikasi Pesanan Masuk"
+        data-testid="admin-notification-bar"
+        className={`rounded-2xl border p-4 sm:p-5 transition-all ${
+          alerts.unconfirmedCount > 0
+            ? 'border-pink-300 bg-gradient-to-r from-[#FDF2F8] via-white to-amber-50/70 shadow-sm shadow-pink-500/10'
+            : 'border-pink-100 bg-white'
+        }`}
+      >
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-3 min-w-0">
+            <div
+              className={`relative w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                alerts.unconfirmedCount > 0
+                  ? 'bg-gradient-to-br from-[#FF1493] to-[#EC4899] text-white shadow-sm'
+                  : 'bg-[#FDF2F8] text-pink-600'
+              }`}
+            >
+              {alerts.unconfirmedCount > 0 ? (
+                <BellRing className="w-5 h-5" />
+              ) : (
+                <Bell className="w-5 h-5" />
+              )}
+              {alerts.unconfirmedCount > 0 && (
+                <span className="absolute -top-1 -right-1 w-3 h-3 rounded-full bg-amber-400 border-2 border-white animate-ping" />
+              )}
+            </div>
+
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="font-display text-sm sm:text-base font-bold text-[#231521]">
+                  Notifikasi Pesanan Masuk
+                </h2>
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                  <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                  Realtime
+                </span>
+              </div>
+              <p className="text-xs text-slate-600 mt-0.5 tabular-nums">
+                <strong className="text-amber-700">
+                  {alerts.unconfirmedCount} belum dikonfirmasi
+                </strong>
+                {' · '}
+                <span>{alerts.todayIncomingCount} pesanan masuk hari ini</span>
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleToggleNotifSound}
+              aria-label={
+                notifMuted
+                  ? 'Aktifkan nada notifikasi'
+                  : 'Bisukan nada notifikasi'
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                notifMuted
+                  ? 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                  : 'border-pink-200 bg-white text-pink-700 hover:bg-[#FDF2F8]'
+              }`}
+            >
+              {notifMuted ? (
+                <VolumeX className="w-3.5 h-3.5" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5" />
+              )}
+              <span>{notifMuted ? 'Nada Dibisukan' : 'Nada Aktif'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleTestNotifSound}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-pink-200 bg-[#FDF2F8] text-pink-700 text-xs font-semibold hover:bg-pink-100 transition-colors"
+            >
+              <BellRing className="w-3.5 h-3.5" />
+              <span>Tes Nada</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => onNavigateTab('orders')}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold shadow-xs hover:brightness-105 transition-all"
+            >
+              <span>Buka Pesanan</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* Daftar Pesanan Masuk yang Belum Dikonfirmasi */}
+        {alerts.unconfirmedCount > 0 ? (
+          <ul
+            data-testid="unconfirmed-orders-list"
+            className="mt-3.5 grid grid-cols-1 md:grid-cols-2 gap-2.5"
+          >
+            {alerts.unconfirmedOrders.slice(0, 4).map((order) => (
+              <li
+                key={order.id}
+                className="rounded-xl border border-amber-200 bg-white p-3 flex items-center justify-between gap-3 shadow-2xs"
+              >
+                <div className="min-w-0 space-y-0.5">
+                  <div className="flex items-center gap-1.5 flex-wrap">
+                    <span className="font-mono text-xs font-bold text-pink-700">
+                      {order.orderNumber}
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-md bg-amber-100 text-amber-800 text-[10px] font-bold">
+                      Belum Dikonfirmasi
+                    </span>
+                    <span className="px-1.5 py-0.5 rounded-md bg-pink-50 text-pink-700 text-[10px] font-semibold">
+                      {order.source}
+                    </span>
+                  </div>
+                  <p className="text-sm font-bold text-[#231521] truncate">
+                    {order.customerName}
+                  </p>
+                  <p className="text-xs text-slate-500 tabular-nums truncate">
+                    {order.items.reduce((sum, it) => sum + it.quantity, 0)} item ·{' '}
+                    <span className="font-mono font-semibold text-[#231521]">
+                      {formatRupiah(order.totalAmount)}
+                    </span>{' '}
+                    · {formatDateTime(order.createdAt)}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  {onUpdateOrderStatus && (
+                    <button
+                      type="button"
+                      onClick={() => onUpdateOrderStatus(order.id, 'Diproses')}
+                      aria-label={`Konfirmasi pesanan ${order.orderNumber}`}
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-emerald-600 text-white text-xs font-semibold hover:bg-emerald-700 transition-colors whitespace-nowrap"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      <span>Konfirmasi</span>
+                    </button>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <div className="mt-3 rounded-xl border border-emerald-100 bg-emerald-50/60 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-emerald-800">
+            <span className="inline-flex items-center gap-1.5 font-medium">
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+              Semua pesanan masuk saat ini sudah dikonfirmasi.
+            </span>
+            {alerts.todayIncomingCount > 0 && (
+              <span className="font-mono font-semibold tabular-nums">
+                Pesanan masuk hari ini: {alerts.todayIncomingCount}
+              </span>
+            )}
+          </div>
+        )}
+      </section>
+
       {/* 4 Kartu Ringkasan KPI */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div className="rounded-2xl border border-pink-100 bg-white p-5 space-y-2">
@@ -76,7 +267,7 @@ export function DashboardTab({ orders, expenses, onNavigateTab }: DashboardTabPr
             {orders.length}
           </p>
           <p className="text-xs text-slate-500 tabular-nums">
-            {todayOrderCount} pesanan masuk hari ini
+            {alerts.todayIncomingCount} pesanan masuk hari ini
           </p>
         </div>
 
@@ -86,7 +277,7 @@ export function DashboardTab({ orders, expenses, onNavigateTab }: DashboardTabPr
             <Clock className="w-4 h-4 text-amber-600" />
           </div>
           <p className="font-mono text-2xl font-bold text-amber-700 tabular-nums">
-            {pendingCount}
+            {alerts.unconfirmedCount}
           </p>
           <p className="text-xs text-slate-500">
             Menunggu konfirmasi admin

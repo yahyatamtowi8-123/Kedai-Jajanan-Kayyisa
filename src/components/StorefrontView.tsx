@@ -30,13 +30,16 @@ import {
   type StorefrontRewardStatus,
 } from '../utils/business';
 import { formatRupiah } from '../utils/format';
+import type { SyncConnectionStatus } from '../utils/syncStatus';
 import { BrandLogo } from './BrandLogo';
+import { DraggableFloatingDock } from './DraggableFloatingDock';
 import { ProductArtwork } from './ProductArtwork';
 
 interface StorefrontViewProps {
   products: Product[];
   settings: StoreSettings;
   cart: CartItem[];
+  syncStatus: SyncConnectionStatus;
   onAddToCart: (product: Product) => void;
   onUpdateCartQty: (productId: string, nextQty: number) => void;
   onOpenCart: () => void;
@@ -54,6 +57,7 @@ export function StorefrontView({
   products,
   settings,
   cart,
+  syncStatus,
   onAddToCart,
   onUpdateCartQty,
   onOpenCart,
@@ -66,6 +70,7 @@ export function StorefrontView({
 }: StorefrontViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('Semua');
+  const [floatingMenuOpen, setFloatingMenuOpen] = useState(false);
 
   const cartMap = useMemo(() => {
     const map = new Map<string, number>();
@@ -584,71 +589,92 @@ export function StorefrontView({
         </div>
       </footer>
 
-      {/* Floating Menu Bar untuk HP & Tablet (Minimalis & Fleksibel) */}
-      <nav
-        aria-label="Menu mengambang etalase"
-        className="lg:hidden fixed bottom-3 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-40 flex items-center justify-around sm:justify-center gap-1.5 px-2.5 py-2 rounded-2xl bg-white/95 backdrop-blur-md border border-pink-200 shadow-xl shadow-pink-500/15"
+      {/* Tombol Menu Bulat Mengambang untuk HP & Tablet */}
+      <DraggableFloatingDock
+        ariaLabel="Menu mengambang etalase"
+        menuTitle="Menu Etalase Kayyisa"
+        storageKey="kayyisa_float_pos_storefront_v1"
+        syncStatus={syncStatus}
+        badgeCount={totalQty}
+        isOpen={floatingMenuOpen}
+        onToggleOpen={() => setFloatingMenuOpen((prev) => !prev)}
+        onCloseMenu={() => setFloatingMenuOpen(false)}
+        popoverHeight={270}
       >
-        <button
-          type="button"
-          onClick={() => scrollToSection('katalog-menu')}
-          aria-label="Lihat katalog menu"
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-[#FDF2F8] hover:text-pink-700 transition-colors"
-        >
-          <UtensilsCrossed className="w-4 h-4 text-pink-600" />
-          <span className="hidden sm:inline">Menu</span>
-        </button>
-
-        {rewardStatus.monthKey && rewardStatus.winners.length > 0 && (
+        <div className="grid grid-cols-2 gap-2">
           <button
             type="button"
-            onClick={() => scrollToSection('monthly-winners-section')}
-            aria-label="Lihat peringkat pemenang reward"
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-[#FDF2F8] hover:text-pink-700 transition-colors"
+            onClick={() => {
+              setFloatingMenuOpen(false);
+              scrollToSection('katalog-menu');
+            }}
+            aria-label="Lihat katalog menu"
+            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold bg-[#FDF2F8]/80 text-slate-700 hover:bg-pink-100 hover:text-pink-700 transition-colors text-left"
           >
-            <Award className="w-4 h-4 text-pink-600" />
-            <span className="hidden sm:inline">Juara</span>
+            <UtensilsCrossed className="w-4 h-4 text-pink-600 shrink-0" />
+            <span className="truncate">Katalog Menu</span>
           </button>
-        )}
 
-        <button
-          type="button"
-          onClick={onOpenCart}
-          aria-label={`Keranjang belanja ${totalQty} item`}
-          className={`relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
-            totalQty > 0
-              ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-sm shadow-pink-500/25'
-              : 'bg-[#FDF2F8] text-pink-700'
-          }`}
-        >
-          <ShoppingBag className="w-4 h-4" />
-          <span className="font-mono tabular-nums">
-            {totalQty > 0 ? `${totalQty} · ${formatRupiah(subtotal)}` : '0'}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          onClick={handleAccountAction}
-          aria-label={
-            loggedInCustomer
-              ? 'Akun saya'
-              : isAdminLoggedIn
-              ? 'Panel Admin'
-              : 'Login'
-          }
-          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-pink-700 bg-[#FDF2F8] hover:bg-pink-100 transition-colors"
-        >
-          {isAdminLoggedIn ? (
-            <Lock className="w-4 h-4" />
-          ) : (
-            <User className="w-4 h-4" />
+          {rewardStatus.monthKey && rewardStatus.winners.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                setFloatingMenuOpen(false);
+                scrollToSection('monthly-winners-section');
+              }}
+              aria-label="Lihat peringkat pemenang reward"
+              className="flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold bg-[#FDF2F8]/80 text-slate-700 hover:bg-pink-100 hover:text-pink-700 transition-colors text-left"
+            >
+              <Award className="w-4 h-4 text-pink-600 shrink-0" />
+              <span className="truncate">Juara Reward</span>
+            </button>
           )}
-          <span className="hidden sm:inline">
-            {loggedInCustomer ? 'Akun' : isAdminLoggedIn ? 'Admin' : 'Login'}
-          </span>
-        </button>
-      </nav>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFloatingMenuOpen(false);
+              onOpenCart();
+            }}
+            aria-label={`Keranjang belanja ${totalQty} item`}
+            className={`flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-bold transition-all text-left ${
+              totalQty > 0
+                ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-xs shadow-pink-500/25'
+                : 'bg-[#FDF2F8] text-pink-700 hover:bg-pink-100'
+            }`}
+          >
+            <ShoppingBag className="w-4 h-4 shrink-0" />
+            <span className="truncate font-mono tabular-nums">
+              {totalQty > 0 ? `${totalQty} · ${formatRupiah(subtotal)}` : 'Keranjang (0)'}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFloatingMenuOpen(false);
+              handleAccountAction();
+            }}
+            aria-label={
+              loggedInCustomer
+                ? 'Akun saya'
+                : isAdminLoggedIn
+                ? 'Panel Admin'
+                : 'Login'
+            }
+            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold bg-[#FDF2F8] text-pink-700 hover:bg-pink-100 transition-colors text-left"
+          >
+            {isAdminLoggedIn ? (
+              <Lock className="w-4 h-4 shrink-0" />
+            ) : (
+              <User className="w-4 h-4 shrink-0" />
+            )}
+            <span className="truncate">
+              {loggedInCustomer ? 'Akun Saya' : isAdminLoggedIn ? 'Panel Admin' : 'Login'}
+            </span>
+          </button>
+        </div>
+      </DraggableFloatingDock>
 
       {/* Floating Cart Bar Khusus Desktop */}
       {totalQty > 0 && (

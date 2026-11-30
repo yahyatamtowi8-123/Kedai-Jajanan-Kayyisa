@@ -13,6 +13,7 @@ import type {
 } from '../../types';
 import {
   calculateCartTotals,
+  generateEntityId,
   generateOrderNumber,
   toOrderItems,
   validatePosOrderInput,
@@ -120,8 +121,9 @@ export function PosTab({
     }
 
     setFormError('');
+    const now = new Date().toISOString();
     const newOrder: Order = {
-      id: `ord-${Date.now()}`,
+      id: generateEntityId('ord'),
       orderNumber: generateOrderNumber(existingOrders),
       customerId: selectedCustomerId || undefined,
       customerName: customerName.trim(),
@@ -135,7 +137,8 @@ export function PosTab({
       totalCost: totalHpp,
       status,
       source: 'Kasir',
-      createdAt: new Date().toISOString(),
+      createdAt: now,
+      updatedAt: now,
     };
 
     onCreateOrder(newOrder);

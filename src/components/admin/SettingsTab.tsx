@@ -10,6 +10,7 @@ import {
   ExternalLink,
   FileSpreadsheet,
   Gift,
+  Globe,
   KeyRound,
   LogIn,
   LogOut,
@@ -19,7 +20,12 @@ import {
   Store,
   Upload,
 } from 'lucide-react';
-import { DEFAULT_REWARD_SETTINGS, DEFAULT_SPREADSHEET_CONFIG } from '../../data/seed';
+import {
+  DEFAULT_APPS_SCRIPT_URL,
+  DEFAULT_REWARD_SETTINGS,
+  DEFAULT_SPREADSHEET_CONFIG,
+  DEFAULT_SPREADSHEET_URL,
+} from '../../data/seed';
 import type {
   AdminCredentials,
   CustomerAccount,
@@ -47,6 +53,7 @@ import {
   validateBackupPayload,
 } from '../../utils/business';
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey } from '../../utils/format';
+import { buildNetlifyEnvConfig } from '../../utils/syncStatus';
 import { BrandLogo } from '../BrandLogo';
 
 type SettingsSubTab = 'store' | 'reward' | 'cloud' | 'account';
@@ -384,6 +391,18 @@ export function SettingsTab({
     }
   };
 
+  const handleCopyText = async (text: string, successMessage: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      showSuccess(successMessage);
+    } catch {
+      setFeedback({
+        type: 'err',
+        text: 'Clipboard dibatasi browser. Silakan salin teks secara manual dari kotak di bawah.',
+      });
+    }
+  };
+
   const handleCopyAppsScript = async () => {
     try {
       await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_CODE);
@@ -395,6 +414,32 @@ export function SettingsTab({
         text: 'Silakan salin kode Apps Script secara manual dari kotak di bawah.',
       });
     }
+  };
+
+  const netlifyPreview = useMemo(
+    () =>
+      buildNetlifyEnvConfig({
+        appsScriptUrl: sheetForm.appsScriptUrl,
+        spreadsheetUrl: sheetForm.spreadsheetUrl,
+        embeddedAppsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
+        embeddedSpreadsheetUrl: DEFAULT_SPREADSHEET_URL,
+      }),
+    [sheetForm.appsScriptUrl, sheetForm.spreadsheetUrl]
+  );
+
+  const handleDownloadEnvFile = () => {
+    const blob = new Blob([`${netlifyPreview.envSnippet}\n`], {
+      type: 'text/plain;charset=utf-8',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = '.env.production';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showSuccess('File .env.production berisi VITE_APPS_SCRIPT_URL berhasil diunduh.');
   };
 
   const handlePushFirebaseClick = async () => {
@@ -1101,12 +1146,176 @@ export function SettingsTab({
               </button>
             </div>
 
-            <div className="rounded-xl border border-pink-100 bg-[#FDF2F8]/60 p-3.5 text-xs text-slate-700 space-y-1">
-              <p className="font-bold text-[#231521]">Integrasi Otomatis di Netlify:</p>
-              <p>
-                Tambahkan Environment Variable <code className="font-mono text-pink-700">VITE_APPS_SCRIPT_URL</code> dan{' '}
-                <code className="font-mono text-pink-700">VITE_SPREADSHEET_URL</code> di pengaturan Site Configuration Netlify, serta masukkan domain Netlify Anda ke Firebase Console -&gt; Authentication -&gt; Authorized domains agar semua perangkat langsung tersinkron tanpa login ulang.
-              </p>
+            {/* Bagian Khusus Menyematkan Variabel VITE_APPS_SCRIPT_URL untuk Deploy Netlify */}
+            <div
+              data-testid="netlify-env-section"
+              className="rounded-2xl border border-pink-200 bg-gradient-to-br from-[#FDF2F8] via-white to-pink-50/60 p-4 sm:p-5 space-y-3.5"
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="space-y-0.5">
+                  <p className="text-xs sm:text-sm font-bold text-[#231521] flex items-center gap-1.5">
+                    <Globe className="w-4 h-4 text-pink-600 shrink-0" />
+                    <span>Menyematkan Variabel VITE_APPS_SCRIPT_URL di Netlify</span>
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Agar aplikasi di Netlify langsung terhubung ke Google Spreadsheet untuk semua
+                    perangkat tanpa pengaturan ulang, sematkan variabel berikut di Netlify.
+                  </p>
+                </div>
+
+                <span
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-semibold border shrink-0 self-start sm:self-auto ${
+                    netlifyPreview.hasEmbeddedAppsScriptUrl
+                      ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                      : 'bg-amber-50 text-amber-800 border-amber-200'
+                  }`}
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${
+                      netlifyPreview.hasEmbeddedAppsScriptUrl ? 'bg-emerald-500' : 'bg-amber-500'
+                    }`}
+                  />
+                  {netlifyPreview.hasEmbeddedAppsScriptUrl
+                    ? 'Tersemat pada Build Saat Ini'
+                    : 'Belum Disematkan di Build'}
+                </span>
+              </div>
+
+              {/* Kartu Key & Value Siap Salin */}
+              <div className="grid grid-cols-1 gap-2.5">
+                <div className="rounded-xl border border-pink-100 bg-white p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">Key:</span>
+                      <code className="px-2 py-0.5 rounded-md bg-[#FDF2F8] text-pink-700 font-mono text-xs font-bold">
+                        VITE_APPS_SCRIPT_URL
+                      </code>
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(
+                            'VITE_APPS_SCRIPT_URL',
+                            'Nama variabel VITE_APPS_SCRIPT_URL berhasil disalin.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-pink-200 bg-white text-[11px] font-semibold text-pink-700 hover:bg-[#FDF2F8]"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Salin Key</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          void handleCopyText(
+                            netlifyPreview.effectiveAppsScriptUrl ||
+                              'https://script.google.com/macros/s/PASTE_DEPLOYMENT_ID/exec',
+                            'Value URL Google Apps Script berhasil disalin.'
+                          )
+                        }
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-[11px] font-semibold hover:brightness-105"
+                      >
+                        <Copy className="w-3 h-3" />
+                        <span>Salin Value</span>
+                      </button>
+                    </div>
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 break-all">
+                    {netlifyPreview.effectiveAppsScriptUrl ||
+                      'Isi URL Web App (/exec) pada kolom di atas terlebih dahulu, lalu salin ke Value di Netlify.'}
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-pink-100 bg-white p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-[11px] font-semibold text-slate-500">
+                        Key (Opsional):
+                      </span>
+                      <code className="px-2 py-0.5 rounded-md bg-[#FDF2F8] text-pink-700 font-mono text-xs font-bold">
+                        VITE_SPREADSHEET_URL
+                      </code>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyText(
+                          netlifyPreview.effectiveSpreadsheetUrl ||
+                            'https://docs.google.com/spreadsheets/d/PASTE_SHEET_ID/edit',
+                          'Value URL Google Spreadsheet berhasil disalin.'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-pink-200 bg-white text-[11px] font-semibold text-pink-700 hover:bg-[#FDF2F8]"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Salin Value</span>
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-mono text-slate-700 bg-slate-50 border border-slate-200 rounded-lg px-2.5 py-1.5 break-all">
+                    {netlifyPreview.effectiveSpreadsheetUrl ||
+                      'https://docs.google.com/spreadsheets/d/PASTE_SHEET_ID/edit'}
+                  </p>
+                </div>
+              </div>
+
+              {/* Pratinjau Format .env & Tombol Salin / Unduh */}
+              <div className="rounded-xl border border-slate-200 bg-slate-950 text-slate-100 p-3 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-[11px] font-semibold text-pink-300">
+                    Format Import .env / Netlify Environment Variables
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        void handleCopyText(
+                          netlifyPreview.envSnippet,
+                          'Format variabel .env Netlify berhasil disalin.'
+                        )
+                      }
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-pink-600 text-white text-[11px] font-semibold hover:bg-pink-500"
+                    >
+                      <Copy className="w-3 h-3" />
+                      <span>Salin Format .env</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDownloadEnvFile}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border border-slate-700 bg-slate-900 text-slate-100 text-[11px] font-semibold hover:bg-slate-800"
+                    >
+                      <Download className="w-3 h-3" />
+                      <span>Unduh .env.production</span>
+                    </button>
+                  </div>
+                </div>
+                <pre className="text-[11px] font-mono text-emerald-300 overflow-x-auto leading-relaxed">
+                  {netlifyPreview.envSnippet}
+                </pre>
+              </div>
+
+              {/* Langkah Memasang di Dashboard Netlify */}
+              <ol className="list-decimal list-inside space-y-1 text-xs text-slate-700 bg-white/80 rounded-xl border border-pink-100 p-3">
+                <li>
+                  Buka <strong>Netlify Dashboard</strong> &rarr; pilih situs Anda &rarr;{' '}
+                  <strong>Site configuration</strong> &rarr; <strong>Environment variables</strong>.
+                </li>
+                <li>
+                  Klik <strong>Add a variable</strong> (atau <strong>Import from a .env file</strong>)
+                  lalu tempel Key <code className="font-mono text-pink-700">VITE_APPS_SCRIPT_URL</code>{' '}
+                  beserta URL Web App (<code className="font-mono">/exec</code>) dari kolom di atas.
+                </li>
+                <li>
+                  Tambahkan domain Netlify Anda (mis.{' '}
+                  <code className="font-mono">kedai-kayyisa.netlify.app</code>) di{' '}
+                  <strong>Firebase Console &rarr; Authentication &rarr; Settings &rarr; Authorized domains</strong>.
+                </li>
+                <li>
+                  Buka menu <strong>Deploys &rarr; Trigger deploy &rarr; Clear cache and deploy site</strong>{' '}
+                  agar variabel <code className="font-mono text-pink-700">VITE_APPS_SCRIPT_URL</code> ikut
+                  tersemat di hasil build Netlify.
+                </li>
+              </ol>
             </div>
 
             {showScriptCode && (
