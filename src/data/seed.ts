@@ -1,0 +1,73 @@
+import type {
+  AdminCredentials,
+  CustomerAccount,
+  Expense,
+  Order,
+  Product,
+  RewardSettings,
+  SpreadsheetSyncConfig,
+  StoreSettings,
+} from '../types';
+
+export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
+  enabled: true,
+  winnerCount: 3,
+  prizes: [
+    { rank: 1, title: 'Hadiah Juara 1' },
+    { rank: 2, title: 'Hadiah Juara 2' },
+    { rank: 3, title: 'Hadiah Juara 3' },
+  ],
+  autoAnnounceEndOfMonth: true,
+  announcedMonthKey: '',
+};
+
+function readViteEnvVar(key: string): string {
+  try {
+    const metaEnv = (
+      import.meta as unknown as { env?: Record<string, string | undefined> }
+    ).env;
+    return String(metaEnv?.[key] ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export const DEFAULT_APPS_SCRIPT_URL = readViteEnvVar('VITE_APPS_SCRIPT_URL');
+export const DEFAULT_SPREADSHEET_URL = readViteEnvVar('VITE_SPREADSHEET_URL');
+
+export const DEFAULT_SPREADSHEET_CONFIG: SpreadsheetSyncConfig = {
+  appsScriptUrl: DEFAULT_APPS_SCRIPT_URL,
+  spreadsheetUrl: DEFAULT_SPREADSHEET_URL,
+  autoSync: true,
+  lastSyncedAt: '',
+};
+
+export const DEFAULT_STORE_SETTINGS: StoreSettings = {
+  storeName: 'Kedai Jajanan Kayyisa',
+  tagline: 'Jajanan Kekinian, Gurih, Manis & Bikin Happy Setiap Hari!',
+  address: '',
+  whatsappNumber: '',
+  customLogoUrl: '',
+  waOpeningTemplate: 'Halo *Kedai Jajanan Kayyisa*! Saya ingin pesan jajanan berikut:',
+  waClosingTemplate: 'Terima kasih banyak! Mohon konfirmasi total dan estimasi siapnya ya.',
+  rewardSettings: DEFAULT_REWARD_SETTINGS,
+  spreadsheetConfig: DEFAULT_SPREADSHEET_CONFIG,
+};
+
+export const DEFAULT_ADMIN_CREDENTIALS: AdminCredentials = {
+  username: 'admin',
+  password: 'kayyisa123',
+};
+
+// Semua data default aplikasi dikosongkan agar siap diisi manual oleh admin & pelanggan
+export const INITIAL_CUSTOMERS: CustomerAccount[] = [];
+
+export const INITIAL_PRODUCTS: Product[] = [];
+
+export function createInitialOrders(): Order[] {
+  return [];
+}
+
+export function createInitialExpenses(): Expense[] {
+  return [];
+}

@@ -1,0 +1,176 @@
+export type ProductCategory = 'Makanan' | 'Minuman';
+
+export type OrderStatus =
+  | 'Menunggu Konfirmasi'
+  | 'Diproses'
+  | 'Selesai'
+  | 'Dibatalkan';
+
+export type OrderType = 'Ambil di Tempat' | 'Antar ke Alamat';
+
+export type PaymentMethod = 'Tunai' | 'Transfer' | 'QRIS';
+
+export type OrderSource = 'Online' | 'Kasir';
+
+export type PeriodFilter = 'today' | 'month' | 'all' | 'custom';
+
+export type ArtworkId =
+  | 'cireng'
+  | 'pisang_nugget'
+  | 'kopi_susu'
+  | 'strawberry_fizz'
+  | 'default_snack';
+
+export interface Product {
+  id: string;
+  name: string;
+  category: ProductCategory;
+  description: string;
+  price: number; // Harga Jual (Rp)
+  costPrice: number; // Harga Modal / HPP (Rp)
+  available: boolean;
+  imageUrl?: string;
+  artworkId?: ArtworkId;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface CartItem {
+  product: Product;
+  quantity: number;
+}
+
+export interface OrderItem {
+  productId: string;
+  name: string;
+  category: ProductCategory;
+  quantity: number;
+  price: number; // Harga Jual per item saat transaksi
+  costPrice: number; // HPP per item saat transaksi
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string;
+  customerId?: string;
+  customerUid?: string;
+  customerName: string;
+  customerWhatsapp: string;
+  orderType: OrderType;
+  deliveryAddress: string;
+  paymentMethod: PaymentMethod;
+  notes: string;
+  items: OrderItem[];
+  totalAmount: number;
+  totalCost: number;
+  status: OrderStatus;
+  source: OrderSource;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface Expense {
+  id: string;
+  title: string;
+  category: string;
+  amount: number;
+  date: string; // YYYY-MM-DD
+  notes?: string;
+  updatedAt?: string;
+}
+
+export interface RewardPrize {
+  rank: number;
+  title: string;
+}
+
+export interface RewardSettings {
+  enabled: boolean;
+  winnerCount: number; // Misalnya 3, 5, dst.
+  prizes: RewardPrize[];
+  autoAnnounceEndOfMonth: boolean;
+  announcedMonthKey: string; // YYYY-MM yang sedang diumumkan di etalase
+}
+
+export interface RewardClaim {
+  id: string;
+  monthKey: string;
+  rank: number;
+  customerId: string;
+  customerUid?: string;
+  customerName: string;
+  customerPhone: string;
+  prizeTitle: string;
+  voucherCode: string;
+  claimedAt: string;
+}
+
+export interface MonthlyWinner {
+  rank: number;
+  customerKey: string;
+  name: string;
+  whatsapp: string;
+  orderCount: number;
+  totalSpent: number;
+  prizeTitle: string;
+  monthKey: string;
+}
+
+export interface CustomerAccount {
+  id: string;
+  uid?: string;
+  username: string;
+  name: string;
+  address: string;
+  phone: string;
+  password: string;
+  avatarUrl?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface SpreadsheetSyncConfig {
+  appsScriptUrl: string;
+  spreadsheetUrl: string;
+  autoSync: boolean;
+  lastSyncedAt?: string;
+}
+
+export interface StoreSettings {
+  storeName: string;
+  tagline: string;
+  address: string;
+  whatsappNumber: string; // Format 628...
+  customLogoUrl: string; // base64 data URL atau URL eksternal, kosong = logo default
+  waOpeningTemplate: string;
+  waClosingTemplate: string;
+  rewardSettings?: RewardSettings;
+  spreadsheetConfig?: SpreadsheetSyncConfig;
+  updatedAt?: string;
+}
+
+export interface AdminCredentials {
+  username: string;
+  password: string;
+}
+
+export interface StoreBackupData {
+  version: number;
+  exportedAt: string;
+  products: Product[];
+  orders: Order[];
+  expenses: Expense[];
+  settings: StoreSettings;
+  credentials: AdminCredentials;
+  customers?: CustomerAccount[];
+  rewardClaims?: RewardClaim[];
+}
+
+export interface CheckoutFormValues {
+  customerName: string;
+  customerWhatsapp: string;
+  orderType: OrderType;
+  deliveryAddress: string;
+  paymentMethod: PaymentMethod;
+  notes: string;
+}

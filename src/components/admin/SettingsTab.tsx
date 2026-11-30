@@ -1,0 +1,1254 @@
+import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import type { User } from 'firebase/auth';
+import {
+  Award,
+  CheckCircle2,
+  Cloud,
+  Copy,
+  Database,
+  Download,
+  ExternalLink,
+  FileSpreadsheet,
+  Gift,
+  KeyRound,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  RotateCcw,
+  Save,
+  Store,
+  Upload,
+} from 'lucide-react';
+import { DEFAULT_REWARD_SETTINGS, DEFAULT_SPREADSHEET_CONFIG } from '../../data/seed';
+import type {
+  AdminCredentials,
+  CustomerAccount,
+  Expense,
+  Order,
+  Product,
+  RewardClaim,
+  RewardSettings,
+  SpreadsheetSyncConfig,
+  StoreBackupData,
+  StoreSettings,
+} from '../../types';
+import {
+  GOOGLE_APPS_SCRIPT_CODE,
+  verifyAppsScriptConnection,
+} from '../../utils/appsScriptSync';
+import {
+  calculateMonthlyWinners,
+  formatMonthLabel,
+  getActiveAnnouncedMonthKey,
+  getCurrentMonthKey,
+  isValidAppsScriptUrl,
+  isValidSpreadsheetUrl,
+  syncRewardPrizesCount,
+  validateBackupPayload,
+} from '../../utils/business';
+import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey } from '../../utils/format';
+import { BrandLogo } from '../BrandLogo';
+
+type SettingsSubTab = 'store' | 'reward' | 'cloud' | 'account';
+
+interface SettingsTabProps {
+  settings: StoreSettings;
+  credentials: AdminCredentials;
+  products: Product[];
+  orders: Order[];
+  expenses: Expense[];
+  customers: CustomerAccount[];
+  rewardClaims: RewardClaim[];
+  firebaseUser: User | null;
+  isFirebaseAdmin: boolean;
+  onFirebaseSignIn: () => Promise<void>;
+  onFirebaseSignOut: () => Promise<void>;
+  onPushAllToFirebase: () => Promise<void>;
+  onSyncToSpreadsheet: (
+    config: SpreadsheetSyncConfig
+  ) => Promise<{ ok: boolean; message: string }>;
+  onPullFromSpreadsheet: (
+    appsScriptUrl: string
+  ) => Promise<{ ok: boolean; message: string }>;
+  onSaveSettings: (next: StoreSettings) => void;
+  onSaveCredentials: (next: AdminCredentials) => void;
+  onRestoreBackup: (data: StoreBackupData) => void;
+  onResetDefaultData: () => void;
+}
+
+const SUB_TABS: Array<{
+  id: SettingsSubTab;
+  label: string;
+  shortLabel: string;
+  icon: typeof Store;
+}> = [
+  { id: 'store', label: 'Toko & Logo', shortLabel: 'Toko', icon: Store },
+  { id: 'reward', label: 'Reward Pelanggan', shortLabel: 'Reward', icon: Gift },
+  { id: 'cloud', label: 'Cloud & Spreadsheet', shortLabel: 'Cloud', icon: Database },
+  { id: 'account', label: 'Akun & Backup', shortLabel: 'Akun', icon: KeyRound },
+];
+
+export function SettingsTab({
+  settings,
+  credentials,
+  products,
+  orders,
+  expenses,
+  customers,
+  rewardClaims,
+  firebaseUser,
+  isFirebaseAdmin,
+  onFirebaseSignIn,
+  onFirebaseSignOut,
+  onPushAllToFirebase,
+  onSyncToSpreadsheet,
+  onPullFromSpreadsheet,
+  onSaveSettings,
+  onSaveCredentials,
+  onRestoreBackup,
+  onResetDefaultData,
+}: SettingsTabProps) {
+  const [subTab, setSubTab] = useState<SettingsSubTab>('store');
+  const [storeForm, setStoreForm] = useState<StoreSettings>(settings);
+  const [rewardForm, setRewardForm] = useState<RewardSettings>(() => ({
+    ...DEFAULT_REWARD_SETTINGS,
+    ...(settings.rewardSettings || {}),
+  }));
+  const [sheetForm, setSheetForm] = useState<SpreadsheetSyncConfig>(() => ({
+    ...DEFAULT_SPREADSHEET_CONFIG,
+    ...(settings.spreadsheetConfig || {}),
+  }));
+  const [authForm, setAuthForm] = useState<AdminCredentials>(credentials);
+  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(
+    null
+  );
+  const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [showScriptCode, setShowScriptCode] = useState(false);
+  const [cloudBusy, setCloudBusy] = useState(false);
+
+  // Pastikan form selalu mengikuti sinkronisasi cloud terbaru saat mount/update
+  useEffect(() => {
+    setStoreForm(settings);
+    setRewardForm({
+      ...DEFAULT_REWARD_SETTINGS,
+      ...(settings.rewardSettings || {}),
+    });
+    setSheetForm({
+      ...DEFAULT_SPREADSHEET_CONFIG,
+      ...(settings.spreadsheetConfig || {}),
+    });
+  }, [settings]);
+
+  useEffect(() => {
+    setAuthForm(credentials);
+  }, [credentials]);
+
+  const currentMonthKey = getCurrentMonthKey();
+  const activeMonthKey = useMemo(
+    () => getActiveAnnouncedMonthKey(rewardForm) || currentMonthKey,
+    [rewardForm, currentMonthKey]
+  );
+  const previewWinners = useMemo(
+    () => calculateMonthlyWinners(orders, activeMonthKey, rewardForm),
+    [orders, activeMonthKey, rewardForm]
+  );
+
+  const showSuccess = (text: string) => {
+    setFeedback({ type: 'ok', text });
+  };
+
+  const handleLogoFileChange = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result !== 'string') return;
+      const rawDataUrl = reader.result;
+      const img = new Image();
+      img.onload = () => {
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const targetW = Math.max(1, Math.round(img.width * scale));
+        const targetH = Math.max(1, Math.round(img.height * scale));
+        const canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        let finalUrl = rawDataUrl;
+        if (ctx) {
+          ctx.drawImage(img, 0, 0, targetW, targetH);
+          finalUrl = canvas.toDataURL('image/jpeg', 0.86);
+        }
+        const next: StoreSettings = {
+          ...storeForm,
+          customLogoUrl: finalUrl,
+          rewardSettings: rewardForm,
+          spreadsheetConfig: sheetForm,
+          updatedAt: new Date().toISOString(),
+        };
+        setStoreForm(next);
+        onSaveSettings(next);
+        showSuccess('Logo kustom berhasil diunggah dan tersimpan permanen.');
+      };
+      img.src = rawDataUrl;
+    };
+    reader.readAsDataURL(file);
+  };
+
+  const handleResetLogo = () => {
+    const next: StoreSettings = {
+      ...storeForm,
+      customLogoUrl: '',
+      rewardSettings: rewardForm,
+      spreadsheetConfig: sheetForm,
+      updatedAt: new Date().toISOString(),
+    };
+    setStoreForm(next);
+    onSaveSettings(next);
+    showSuccess('Logo dikembalikan ke logo default Kedai Jajanan Kayyisa.');
+  };
+
+  const handleSaveStoreSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const cleaned: StoreSettings = {
+      ...storeForm,
+      storeName: storeForm.storeName.trim() || 'Kedai Jajanan Kayyisa',
+      tagline: storeForm.tagline.trim(),
+      address: storeForm.address.trim(),
+      whatsappNumber: normalizeWhatsAppNumber(storeForm.whatsappNumber),
+      customLogoUrl: storeForm.customLogoUrl.trim(),
+      rewardSettings: rewardForm,
+      spreadsheetConfig: sheetForm,
+      updatedAt: new Date().toISOString(),
+    };
+    setStoreForm(cleaned);
+    onSaveSettings(cleaned);
+    showSuccess('Identitas toko, logo, dan konfigurasi WhatsApp berhasil disimpan permanen.');
+  };
+
+  const handleWinnerCountChange = (count: number) => {
+    const safeCount = Math.max(1, Math.min(20, count));
+    setRewardForm((prev) => ({
+      ...prev,
+      winnerCount: safeCount,
+      prizes: syncRewardPrizesCount(prev.prizes, safeCount),
+    }));
+  };
+
+  const handlePrizeTitleChange = (rank: number, title: string) => {
+    setRewardForm((prev) => ({
+      ...prev,
+      prizes: prev.prizes.map((p) => (p.rank === rank ? { ...p, title } : p)),
+    }));
+  };
+
+  const handleSaveRewardSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const nextSettings: StoreSettings = {
+      ...storeForm,
+      rewardSettings: rewardForm,
+      spreadsheetConfig: sheetForm,
+      updatedAt: new Date().toISOString(),
+    };
+    setStoreForm(nextSettings);
+    onSaveSettings(nextSettings);
+    showSuccess('Pengaturan Reward Pelanggan berhasil disimpan permanen.');
+  };
+
+  const handleAnnounceNow = () => {
+    const nextReward: RewardSettings = {
+      ...rewardForm,
+      enabled: true,
+      announcedMonthKey: currentMonthKey,
+    };
+    setRewardForm(nextReward);
+    const nextSettings: StoreSettings = {
+      ...storeForm,
+      rewardSettings: nextReward,
+      spreadsheetConfig: sheetForm,
+      updatedAt: new Date().toISOString(),
+    };
+    setStoreForm(nextSettings);
+    onSaveSettings(nextSettings);
+    showSuccess(
+      `Pemenang Reward bulan ${formatMonthLabel(currentMonthKey)} berhasil diumumkan di etalase pelanggan.`
+    );
+  };
+
+  const handleUseAutoEndOfMonth = () => {
+    const nextReward: RewardSettings = {
+      ...rewardForm,
+      autoAnnounceEndOfMonth: true,
+      announcedMonthKey: '',
+    };
+    setRewardForm(nextReward);
+    const nextSettings: StoreSettings = {
+      ...storeForm,
+      rewardSettings: nextReward,
+      spreadsheetConfig: sheetForm,
+      updatedAt: new Date().toISOString(),
+    };
+    setStoreForm(nextSettings);
+    onSaveSettings(nextSettings);
+    showSuccess('Pengumuman pemenang diatur otomatis setiap akhir bulan.');
+  };
+
+  const handleSaveSpreadsheetSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (sheetForm.appsScriptUrl.trim() && !isValidAppsScriptUrl(sheetForm.appsScriptUrl)) {
+      setFeedback({
+        type: 'err',
+        text: 'URL Web App Google Apps Script harus valid (https://script.google.com/macros/...).',
+      });
+      return;
+    }
+    if (sheetForm.spreadsheetUrl.trim() && !isValidSpreadsheetUrl(sheetForm.spreadsheetUrl)) {
+      setFeedback({
+        type: 'err',
+        text: 'URL Google Spreadsheet harus diawali https://docs.google.com/...',
+      });
+      return;
+    }
+
+    const cleanedSheet: SpreadsheetSyncConfig = {
+      ...sheetForm,
+      appsScriptUrl: sheetForm.appsScriptUrl.trim(),
+      spreadsheetUrl: sheetForm.spreadsheetUrl.trim(),
+    };
+    setSheetForm(cleanedSheet);
+    const nextSettings: StoreSettings = {
+      ...storeForm,
+      rewardSettings: rewardForm,
+      spreadsheetConfig: cleanedSheet,
+      updatedAt: new Date().toISOString(),
+    };
+    setStoreForm(nextSettings);
+    onSaveSettings(nextSettings);
+    showSuccess('Konfigurasi Google Spreadsheet & Apps Script berhasil disimpan.');
+  };
+
+  const handleTestAppsScript = async () => {
+    setCloudBusy(true);
+    try {
+      const res = await verifyAppsScriptConnection(sheetForm.appsScriptUrl);
+      if (res.ok) {
+        if (res.spreadsheetUrl && !sheetForm.spreadsheetUrl.trim()) {
+          const nextSheet = { ...sheetForm, spreadsheetUrl: res.spreadsheetUrl };
+          setSheetForm(nextSheet);
+          onSaveSettings({
+            ...storeForm,
+            rewardSettings: rewardForm,
+            spreadsheetConfig: nextSheet,
+            updatedAt: new Date().toISOString(),
+          });
+        }
+        showSuccess(res.message);
+      } else {
+        setFeedback({ type: 'err', text: res.message });
+      }
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleManualSyncSpreadsheet = async () => {
+    setCloudBusy(true);
+    try {
+      const res = await onSyncToSpreadsheet(sheetForm);
+      if (res.ok) {
+        const nextSheet: SpreadsheetSyncConfig = {
+          ...sheetForm,
+          lastSyncedAt: new Date().toISOString(),
+        };
+        setSheetForm(nextSheet);
+        showSuccess(res.message);
+      } else {
+        setFeedback({ type: 'err', text: res.message });
+      }
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleManualPullSpreadsheet = async () => {
+    setCloudBusy(true);
+    try {
+      const res = await onPullFromSpreadsheet(sheetForm.appsScriptUrl);
+      if (res.ok) {
+        showSuccess(res.message);
+      } else {
+        setFeedback({ type: 'err', text: res.message });
+      }
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleCopyAppsScript = async () => {
+    try {
+      await navigator.clipboard.writeText(GOOGLE_APPS_SCRIPT_CODE);
+      showSuccess('Kode Google Apps Script (Code.gs) berhasil disalin ke clipboard.');
+    } catch {
+      setShowScriptCode(true);
+      setFeedback({
+        type: 'err',
+        text: 'Silakan salin kode Apps Script secara manual dari kotak di bawah.',
+      });
+    }
+  };
+
+  const handlePushFirebaseClick = async () => {
+    setCloudBusy(true);
+    try {
+      await onPushAllToFirebase();
+      showSuccess('Seluruh data toko berhasil disinkronkan ke database Firebase Firestore.');
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal sinkronisasi ke Firebase.',
+      });
+    } finally {
+      setCloudBusy(false);
+    }
+  };
+
+  const handleSaveAuthSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (!authForm.username.trim() || authForm.password.length < 4) {
+      setFeedback({
+        type: 'err',
+        text: 'Username wajib diisi dan password minimal 4 karakter.',
+      });
+      return;
+    }
+    onSaveCredentials({
+      username: authForm.username.trim(),
+      password: authForm.password,
+    });
+    showSuccess('Username dan password admin berhasil diperbarui secara permanen.');
+  };
+
+  const handleExportJson = () => {
+    const payload: StoreBackupData = {
+      version: 2,
+      exportedAt: new Date().toISOString(),
+      products,
+      orders,
+      expenses,
+      settings: { ...storeForm, rewardSettings: rewardForm },
+      credentials,
+      customers,
+      rewardClaims,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `backup-kayyisa-${toLocalDateKey(new Date())}.json`;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showSuccess('File backup JSON berhasil diunduh.');
+  };
+
+  const handleRestoreJson = (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      try {
+        const parsed = JSON.parse(String(reader.result));
+        if (!validateBackupPayload(parsed)) {
+          setFeedback({
+            type: 'err',
+            text: 'Format file backup JSON tidak valid.',
+          });
+          return;
+        }
+        onRestoreBackup(parsed);
+        setStoreForm(parsed.settings);
+        setRewardForm({
+          ...DEFAULT_REWARD_SETTINGS,
+          ...(parsed.settings.rewardSettings || {}),
+        });
+        setAuthForm(parsed.credentials);
+        showSuccess('Data toko berhasil di-restore dari file backup JSON.');
+      } catch {
+        setFeedback({
+          type: 'err',
+          text: 'Gagal membaca file JSON. Pastikan file tidak rusak.',
+        });
+      }
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
+  const announcedAtStorefront = getActiveAnnouncedMonthKey(rewardForm);
+
+  return (
+    <div className="space-y-5 max-w-4xl">
+      {/* Sub-Menu Navigasi Pengaturan */}
+      <div
+        role="tablist"
+        aria-label="Sub menu pengaturan"
+        className="grid grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-white/95 border border-pink-100 shadow-xs"
+      >
+        {SUB_TABS.map((tab) => {
+          const Icon = tab.icon;
+          const active = subTab === tab.id;
+          return (
+            <button
+              key={tab.id}
+              role="tab"
+              type="button"
+              aria-selected={active}
+              onClick={() => {
+                setSubTab(tab.id);
+                setFeedback(null);
+              }}
+              className={`flex items-center justify-center gap-2 py-2.5 px-2 sm:px-3.5 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap ${
+                active
+                  ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-xs'
+                  : 'text-slate-600 hover:bg-[#FDF2F8] hover:text-pink-700'
+              }`}
+            >
+              <Icon className="w-4 h-4 shrink-0" />
+              <span className="hidden md:inline">{tab.label}</span>
+              <span className="md:hidden">{tab.shortLabel}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      {feedback && (
+        <div
+          role="status"
+          className={`rounded-2xl border px-4 py-3 text-xs sm:text-sm font-medium flex items-center gap-2.5 ${
+            feedback.type === 'ok'
+              ? 'bg-emerald-50 border-emerald-200 text-emerald-800'
+              : 'bg-rose-50 border-rose-200 text-rose-800'
+          }`}
+        >
+          <CheckCircle2 className="w-4 h-4 shrink-0" />
+          <span>{feedback.text}</span>
+        </div>
+      )}
+
+      {/* SUB-MENU 1: Identitas, Logo Dinamis & WhatsApp */}
+      {subTab === 'store' && (
+        <form
+          onSubmit={handleSaveStoreSubmit}
+          className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-6"
+        >
+          <div>
+            <h2 className="font-display text-base font-bold text-[#231521]">
+              Identitas Toko &amp; Logo Dinamis
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Perubahan nama dan logo akan langsung tampil secara permanen di seluruh halaman.
+            </p>
+          </div>
+
+          <div className="rounded-2xl border border-pink-100 bg-[#FDF2F8]/60 p-4 flex flex-col sm:flex-row sm:items-center gap-4">
+            <BrandLogo
+              logoUrl={storeForm.customLogoUrl}
+              storeName={storeForm.storeName}
+              size="lg"
+              className="w-16 h-16"
+            />
+            <div className="flex-1 space-y-2">
+              <p className="text-xs font-semibold text-slate-800">
+                Ganti Logo Aplikasi (Upload Gambar atau URL)
+              </p>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white border border-pink-200 text-xs font-semibold text-pink-700 cursor-pointer hover:bg-pink-50 transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Upload</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleLogoFileChange}
+                    className="sr-only"
+                  />
+                </label>
+
+                <button
+                  type="button"
+                  onClick={handleResetLogo}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Default</span>
+                </button>
+              </div>
+              <div>
+                <label htmlFor="logo-url-input" className="sr-only">
+                  Atau masukkan URL logo gambar
+                </label>
+                <input
+                  id="logo-url-input"
+                  type="text"
+                  value={storeForm.customLogoUrl}
+                  onChange={(e) =>
+                    setStoreForm({ ...storeForm, customLogoUrl: e.target.value })
+                  }
+                  placeholder="Atau tempel URL logo gambar (https://...)"
+                  className="w-full px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="set-store-name" className="block text-xs font-medium text-slate-700 mb-1">
+                Nama Toko
+              </label>
+              <input
+                id="set-store-name"
+                type="text"
+                required
+                value={storeForm.storeName}
+                onChange={(e) => setStoreForm({ ...storeForm, storeName: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="set-tagline" className="block text-xs font-medium text-slate-700 mb-1">
+                Tagline Singkat
+              </label>
+              <input
+                id="set-tagline"
+                type="text"
+                value={storeForm.tagline}
+                onChange={(e) => setStoreForm({ ...storeForm, tagline: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label htmlFor="set-address" className="block text-xs font-medium text-slate-700 mb-1">
+                Alamat Kedai
+              </label>
+              <input
+                id="set-address"
+                type="text"
+                value={storeForm.address}
+                onChange={(e) => setStoreForm({ ...storeForm, address: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="set-wa" className="block text-xs font-medium text-slate-700 mb-1">
+                Nomor WhatsApp Toko (Format 628...)
+              </label>
+              <input
+                id="set-wa"
+                type="tel"
+                value={storeForm.whatsappNumber}
+                onChange={(e) => setStoreForm({ ...storeForm, whatsappNumber: e.target.value })}
+                placeholder="6281234567890"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm font-mono"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-pink-100">
+            <div>
+              <label htmlFor="set-wa-open" className="block text-xs font-medium text-slate-700 mb-1">
+                Template Pembuka Struk WhatsApp
+              </label>
+              <textarea
+                id="set-wa-open"
+                rows={2}
+                value={storeForm.waOpeningTemplate}
+                onChange={(e) =>
+                  setStoreForm({ ...storeForm, waOpeningTemplate: e.target.value })
+                }
+                className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="set-wa-close" className="block text-xs font-medium text-slate-700 mb-1">
+                Template Penutup Struk WhatsApp
+              </label>
+              <textarea
+                id="set-wa-close"
+                rows={2}
+                value={storeForm.waClosingTemplate}
+                onChange={(e) =>
+                  setStoreForm({ ...storeForm, waClosingTemplate: e.target.value })
+                }
+                className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-sm font-semibold hover:brightness-105 transition-all"
+            >
+              <Save className="w-4 h-4" />
+              <span>Simpan Pengaturan Toko</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* SUB-MENU 2: Pengaturan Reward Pelanggan */}
+      {subTab === 'reward' && (
+        <form
+          onSubmit={handleSaveRewardSubmit}
+          className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-5"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h2 className="font-display text-base font-bold text-[#231521] flex items-center gap-2">
+                <Gift className="w-4 h-4 text-pink-600" />
+                <span>Pengaturan Reward untuk Pelanggan</span>
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Atur kuota juara (1 s.d. 3, 1 s.d. 5, dst.) dan hadiah bulanan yang hanya dapat
+                diklaim oleh pemenang resmi di akhir bulan.
+              </p>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-semibold text-slate-800 cursor-pointer shrink-0">
+              <input
+                type="checkbox"
+                checked={rewardForm.enabled}
+                onChange={(e) =>
+                  setRewardForm((prev) => ({ ...prev, enabled: e.target.checked }))
+                }
+                className="w-4 h-4 accent-pink-600 rounded"
+              />
+              <span>Aktifkan Program Reward</span>
+            </label>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <span className="block text-xs font-medium text-slate-700 mb-1.5">
+                Jumlah Peringkat Pemenang
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {[3, 5, 10].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => handleWinnerCountChange(preset)}
+                    className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors whitespace-nowrap ${
+                      rewardForm.winnerCount === preset
+                        ? 'bg-[#FDF2F8] border-pink-500 text-pink-700'
+                        : 'bg-white border-pink-200 text-slate-600 hover:bg-pink-50'
+                    }`}
+                  >
+                    Juara 1 s.d. {preset}
+                  </button>
+                ))}
+                <div className="flex items-center gap-1.5">
+                  <label htmlFor="reward-count-input" className="text-xs text-slate-500">
+                    Lainnya:
+                  </label>
+                  <input
+                    id="reward-count-input"
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={rewardForm.winnerCount}
+                    onChange={(e) => handleWinnerCountChange(Number(e.target.value))}
+                    className="w-16 px-2.5 py-1.5 rounded-xl border border-pink-200 text-xs font-mono text-center"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <span className="block text-xs font-medium text-slate-700 mb-1.5">
+                Jadwal Pengumuman Pemenang
+              </span>
+              <label className="flex items-center gap-2 text-xs text-slate-700 cursor-pointer mb-2">
+                <input
+                  type="checkbox"
+                  checked={rewardForm.autoAnnounceEndOfMonth}
+                  onChange={(e) =>
+                    setRewardForm((prev) => ({
+                      ...prev,
+                      autoAnnounceEndOfMonth: e.target.checked,
+                    }))
+                  }
+                  className="w-4 h-4 accent-pink-600 rounded"
+                />
+                <span>Otomatis diumumkan setiap akhir bulan</span>
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleAnnounceNow}
+                  className="px-3 py-1.5 rounded-xl bg-[#FDF2F8] border border-pink-200 text-xs font-semibold text-pink-700 hover:bg-pink-100 transition-colors"
+                >
+                  Umumkan Bulan Ini Sekarang
+                </button>
+                {rewardForm.announcedMonthKey && (
+                  <button
+                    type="button"
+                    onClick={handleUseAutoEndOfMonth}
+                    className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-medium text-slate-600 hover:bg-slate-50"
+                  >
+                    Kembali ke Jadwal Akhir Bulan
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <p className="text-xs font-semibold text-slate-800">
+              Hadiah untuk Juara 1 s.d. {rewardForm.winnerCount}
+            </p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              {rewardForm.prizes.map((prize) => (
+                <div key={prize.rank}>
+                  <label
+                    htmlFor={`prize-rank-${prize.rank}`}
+                    className="block text-[11px] font-semibold text-pink-700 mb-1"
+                  >
+                    Hadiah Juara {prize.rank}
+                  </label>
+                  <input
+                    id={`prize-rank-${prize.rank}`}
+                    type="text"
+                    required
+                    value={prize.title}
+                    onChange={(e) => handlePrizeTitleChange(prize.rank, e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="rounded-2xl border border-pink-100 bg-[#FDF2F8]/60 p-4 space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="font-semibold text-[#231521] flex items-center gap-1.5">
+                <Award className="w-4 h-4 text-pink-600" />
+                <span>Preview Pemenang {formatMonthLabel(activeMonthKey)}</span>
+              </span>
+              <span className="font-medium text-pink-700">
+                {announcedAtStorefront
+                  ? `Sedang tampil di Etalase (${formatMonthLabel(announcedAtStorefront)})`
+                  : 'Belum diumumkan (menunggu akhir bulan)'}
+              </span>
+            </div>
+
+            {previewWinners.length === 0 ? (
+              <p className="text-xs text-slate-500">
+                Belum ada pesanan berstatus Selesai pada bulan {formatMonthLabel(activeMonthKey)}.
+              </p>
+            ) : (
+              <ul className="divide-y divide-pink-100 bg-white rounded-xl border border-pink-100 px-3">
+                {previewWinners.map((w) => {
+                  const claimed = rewardClaims.find(
+                    (c) => c.monthKey === w.monthKey && c.rank === w.rank
+                  );
+                  return (
+                    <li
+                      key={w.rank}
+                      className="py-2 flex flex-wrap items-center justify-between gap-2 text-xs"
+                    >
+                      <div>
+                        <span className="font-bold text-pink-700 mr-2">Juara {w.rank}</span>
+                        <span className="font-semibold text-slate-900">{w.name}</span>
+                        <span className="text-slate-500 ml-2">
+                          ({formatRupiah(w.totalSpent)}) · {w.prizeTitle}
+                        </span>
+                      </div>
+                      <span
+                        className={`font-semibold ${
+                          claimed ? 'text-emerald-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {claimed ? `Diklaim (${claimed.voucherCode})` : 'Belum diklaim'}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-sm font-semibold hover:brightness-105 transition-all"
+            >
+              <Save className="w-4 h-4" />
+              <span>Simpan Pengaturan Reward</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* SUB-MENU 3: Database Firebase & Spreadsheet + Netlify Sync */}
+      {subTab === 'cloud' && (
+        <section className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-6">
+          <div>
+            <h2 className="font-display text-base font-bold text-[#231521] flex items-center gap-2">
+              <Database className="w-4 h-4 text-pink-600" />
+              <span>Firebase, Google Spreadsheet &amp; Sinkronisasi Netlify</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Aplikasi otomatis menarik &amp; menyinkronkan data dari Firebase Firestore dan Google
+              Apps Script sejak dibuka—termasuk setelah dideploy ke Netlify tanpa perlu login ulang.
+            </p>
+          </div>
+
+          {/* Kartu Firebase Cloud */}
+          <div className="rounded-2xl border border-pink-100 bg-[#FDF2F8]/60 p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5">
+                <p className="text-xs font-bold text-[#231521] flex items-center gap-1.5">
+                  <Cloud className="w-4 h-4 text-pink-600" />
+                  <span>Firebase Firestore Cloud (Persistent Cache Aktif)</span>
+                </p>
+                <p className="text-xs text-slate-600">
+                  {firebaseUser ? (
+                    <>
+                      Terhubung permanen sebagai <strong>{firebaseUser.email}</strong>{' '}
+                      {isFirebaseAdmin ? (
+                        <span className="text-emerald-700 font-semibold">(Admin Cloud Aktif)</span>
+                      ) : (
+                        <span className="text-amber-700 font-semibold">(Akun Non-Admin)</span>
+                      )}
+                    </>
+                  ) : (
+                    'Etalase & pengaturan publik tersinkron otomatis. Login Google Admin 1x untuk izin tulis cloud.'
+                  )}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {firebaseUser ? (
+                  <>
+                    {isFirebaseAdmin && (
+                      <button
+                        type="button"
+                        disabled={cloudBusy}
+                        onClick={() => void handlePushFirebaseClick()}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105 disabled:opacity-60"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>Sinkronkan Semua ke Firebase</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      disabled={cloudBusy}
+                      onClick={() => void onFirebaseSignOut()}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                    >
+                      <LogOut className="w-3.5 h-3.5" />
+                      <span>Keluar Google</span>
+                    </button>
+                  </>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={cloudBusy}
+                    onClick={() => void onFirebaseSignIn()}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105"
+                  >
+                    <LogIn className="w-3.5 h-3.5" />
+                    <span>Login Google (Firebase)</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Form Google Spreadsheet & Google Apps Script */}
+          <form onSubmit={handleSaveSpreadsheetSubmit} className="space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <p className="text-xs font-bold text-[#231521] flex items-center gap-1.5">
+                <FileSpreadsheet className="w-4 h-4 text-emerald-600" />
+                <span>Google Spreadsheet &amp; Apps Script (Auto-Pull &amp; Auto-Push)</span>
+              </p>
+              {sheetForm.lastSyncedAt && (
+                <span className="text-[11px] text-slate-500">
+                  Terakhir sinkron: {formatDateTime(sheetForm.lastSyncedAt)}
+                </span>
+              )}
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label htmlFor="gas-url" className="block text-xs font-medium text-slate-700 mb-1">
+                  URL Web App Google Apps Script (/exec)
+                </label>
+                <input
+                  id="gas-url"
+                  type="url"
+                  value={sheetForm.appsScriptUrl}
+                  onChange={(e) => setSheetForm({ ...sheetForm, appsScriptUrl: e.target.value })}
+                  placeholder="https://script.google.com/macros/s/.../exec"
+                  className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs font-mono"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="gsheet-url" className="block text-xs font-medium text-slate-700 mb-1">
+                  Link Google Spreadsheet (Opsional)
+                </label>
+                <div className="flex gap-2">
+                  <input
+                    id="gsheet-url"
+                    type="url"
+                    value={sheetForm.spreadsheetUrl}
+                    onChange={(e) =>
+                      setSheetForm({ ...sheetForm, spreadsheetUrl: e.target.value })
+                    }
+                    placeholder="https://docs.google.com/spreadsheets/d/..."
+                    className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs font-mono"
+                  />
+                  {isValidSpreadsheetUrl(sheetForm.spreadsheetUrl) && (
+                    <a
+                      href={sheetForm.spreadsheetUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      aria-label="Buka Google Spreadsheet"
+                      className="px-3 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-700 inline-flex items-center justify-center shrink-0 hover:bg-emerald-100"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                </div>
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={sheetForm.autoSync}
+                onChange={(e) => setSheetForm({ ...sheetForm, autoSync: e.target.checked })}
+                className="w-4 h-4 accent-pink-600 rounded"
+              />
+              <span>Sinkronkan otomatis setiap ada perubahan data &amp; saat aplikasi dibuka</span>
+            </label>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="submit"
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Simpan URL</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={() => void handleTestAppsScript()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-pink-200 bg-[#FDF2F8] text-xs font-semibold text-pink-700 hover:bg-pink-100 disabled:opacity-60"
+              >
+                <span>Test Koneksi</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={() => void handleManualPullSpreadsheet()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-pink-50 disabled:opacity-60"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>Tarik dari Sheet</span>
+              </button>
+
+              <button
+                type="button"
+                disabled={cloudBusy}
+                onClick={() => void handleManualSyncSpreadsheet()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-emerald-200 bg-emerald-50 text-xs font-semibold text-emerald-700 hover:bg-emerald-100 disabled:opacity-60"
+              >
+                <RefreshCw className="w-3.5 h-3.5" />
+                <span>Kirim ke Sheet</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => void handleCopyAppsScript()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>Salin Code.gs</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setShowScriptCode((prev) => !prev)}
+                className="text-xs font-semibold text-pink-700 hover:underline px-2"
+              >
+                {showScriptCode ? 'Sembunyikan' : 'Lihat Code.gs'}
+              </button>
+            </div>
+
+            <div className="rounded-xl border border-pink-100 bg-[#FDF2F8]/60 p-3.5 text-xs text-slate-700 space-y-1">
+              <p className="font-bold text-[#231521]">Integrasi Otomatis di Netlify:</p>
+              <p>
+                Tambahkan Environment Variable <code className="font-mono text-pink-700">VITE_APPS_SCRIPT_URL</code> dan{' '}
+                <code className="font-mono text-pink-700">VITE_SPREADSHEET_URL</code> di pengaturan Site Configuration Netlify, serta masukkan domain Netlify Anda ke Firebase Console -&gt; Authentication -&gt; Authorized domains agar semua perangkat langsung tersinkron tanpa login ulang.
+              </p>
+            </div>
+
+            {showScriptCode && (
+              <div className="rounded-xl border border-slate-200 bg-slate-950 text-slate-100 p-3.5 space-y-2">
+                <p className="text-[11px] text-pink-300">
+                  Langkah pasang: Buka Google Spreadsheet -&gt; Extensions -&gt; Apps Script -&gt; Tempel kode ini -&gt; Deploy as Web App (Access: Anyone).
+                </p>
+                <pre className="text-[11px] font-mono overflow-x-auto max-h-60 leading-relaxed">
+                  {GOOGLE_APPS_SCRIPT_CODE}
+                </pre>
+              </div>
+            )}
+          </form>
+        </section>
+      )}
+
+      {/* SUB-MENU 4: Akun Admin & Backup/Restore */}
+      {subTab === 'account' && (
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <form
+            onSubmit={handleSaveAuthSubmit}
+            className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-4"
+          >
+            <div>
+              <h2 className="font-display text-base font-bold text-[#231521]">
+                Akun Login Admin
+              </h2>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Ubah username dan password untuk masuk ke panel admin.
+              </p>
+            </div>
+
+            <div>
+              <label htmlFor="auth-user" className="block text-xs font-medium text-slate-700 mb-1">
+                Username Baru
+              </label>
+              <input
+                id="auth-user"
+                type="text"
+                required
+                value={authForm.username}
+                onChange={(e) => setAuthForm({ ...authForm, username: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="auth-pass" className="block text-xs font-medium text-slate-700 mb-1">
+                Password Baru
+              </label>
+              <input
+                id="auth-pass"
+                type="text"
+                required
+                value={authForm.password}
+                onChange={(e) => setAuthForm({ ...authForm, password: e.target.value })}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm font-mono"
+              />
+            </div>
+
+            <button
+              type="submit"
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 text-white text-xs font-semibold hover:bg-slate-800 transition-colors"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>Perbarui Akun Admin</span>
+            </button>
+          </form>
+
+          <div className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-4 flex flex-col justify-between">
+            <div className="space-y-3">
+              <div>
+                <h2 className="font-display text-base font-bold text-[#231521]">
+                  Backup &amp; Restore Data (JSON)
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  Unduh cadangan seluruh produk, pesanan, pelanggan, klaim reward, dan pengaturan.
+                </p>
+              </div>
+
+              <div className="flex flex-wrap gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={handleExportJson}
+                  className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-pink-200 bg-[#FDF2F8] text-xs font-semibold text-pink-700 hover:bg-pink-100 transition-colors"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Ekspor Backup (JSON)</span>
+                </button>
+
+                <label className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 cursor-pointer hover:bg-slate-50 transition-colors">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>Restore Data (JSON)</span>
+                  <input
+                    type="file"
+                    accept="application/json,.json"
+                    onChange={handleRestoreJson}
+                    className="sr-only"
+                  />
+                </label>
+              </div>
+            </div>
+
+            <div className="pt-4 border-t border-pink-100">
+              {confirmResetAll ? (
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs text-rose-700 font-medium">
+                    Yakin kosongkan semua menu, pesanan, pelanggan, dan pengeluaran?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onResetDefaultData();
+                      setConfirmResetAll(false);
+                      showSuccess('Seluruh data toko berhasil dikosongkan.');
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-rose-600 text-white text-xs font-semibold"
+                  >
+                    Ya, Kosongkan
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetAll(false)}
+                    className="px-3 py-1.5 rounded-xl bg-slate-100 text-slate-600 text-xs font-medium"
+                  >
+                    Batal
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetAll(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600 hover:text-rose-800"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Kosongkan Semua Data Toko</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

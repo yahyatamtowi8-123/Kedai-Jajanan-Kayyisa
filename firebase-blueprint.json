@@ -1,0 +1,163 @@
+{
+  "entities": {
+    "Product": {
+      "title": "Product",
+      "description": "Menu jajanan makanan atau minuman yang dijual di kedai",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "enum": ["Makanan", "Minuman"] },
+        "description": { "type": "string", "maxLength": 500 },
+        "price": { "type": "number" },
+        "costPrice": { "type": "number" },
+        "available": { "type": "boolean" },
+        "imageUrl": { "type": "string", "maxLength": 150000 },
+        "artworkId": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "category", "description", "price", "costPrice", "available", "createdAt"]
+    },
+    "Order": {
+      "title": "Order",
+      "description": "Transaksi pemesanan online pelanggan maupun kasir POS",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "orderNumber": { "type": "string", "minLength": 4, "maxLength": 64 },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerWhatsapp": { "type": "string", "maxLength": 20 },
+        "orderType": { "type": "string", "enum": ["Ambil di Tempat", "Antar ke Alamat"] },
+        "deliveryAddress": { "type": "string", "maxLength": 300 },
+        "paymentMethod": { "type": "string", "enum": ["Tunai", "Transfer", "QRIS"] },
+        "notes": { "type": "string", "maxLength": 300 },
+        "items": { "type": "array" },
+        "totalAmount": { "type": "number" },
+        "totalCost": { "type": "number" },
+        "status": { "type": "string", "enum": ["Menunggu Konfirmasi", "Diproses", "Selesai", "Dibatalkan"] },
+        "source": { "type": "string", "enum": ["Online", "Kasir"] },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "orderNumber", "customerName", "customerWhatsapp", "orderType", "deliveryAddress", "paymentMethod", "notes", "items", "totalAmount", "totalCost", "status", "source", "createdAt"]
+    },
+    "CustomerAccount": {
+      "title": "CustomerAccount",
+      "description": "Akun pelanggan terdaftar untuk pemesanan dan klaim reward",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "uid": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "address": { "type": "string", "minLength": 5, "maxLength": 300 },
+        "phone": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "password": { "type": "string", "maxLength": 128 },
+        "avatarUrl": { "type": "string", "maxLength": 150000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "address", "phone", "password", "createdAt"]
+    },
+    "Expense": {
+      "title": "Expense",
+      "description": "Catatan pengeluaran operasional toko",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "category": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "amount": { "type": "number" },
+        "date": { "type": "string", "minLength": 10, "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 300 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "title", "category", "amount", "date"]
+    },
+    "RewardClaim": {
+      "title": "RewardClaim",
+      "description": "Klaim voucher hadiah bulanan khusus untuk pelanggan pemenang peringkat reward",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7 },
+        "rank": { "type": "number" },
+        "customerId": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "customerUid": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "customerPhone": { "type": "string", "minLength": 10, "maxLength": 20 },
+        "prizeTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "voucherCode": { "type": "string", "minLength": 4, "maxLength": 40 },
+        "claimedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "monthKey", "rank", "customerId", "customerName", "customerPhone", "prizeTitle", "voucherCode", "claimedAt"]
+    },
+    "PublicWinnerSummary": {
+      "title": "PublicWinnerSummary",
+      "description": "Ringkasan peringkat pemenang bulanan tanpa data PII untuk ditampilkan di etalase",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128 },
+        "monthKey": { "type": "string", "minLength": 7, "maxLength": 7 },
+        "rank": { "type": "number" },
+        "customerName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "orderCount": { "type": "number" },
+        "totalSpent": { "type": "number" },
+        "prizeTitle": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "announced": { "type": "boolean" }
+      },
+      "required": ["id", "monthKey", "rank", "customerName", "orderCount", "totalSpent", "prizeTitle", "announced"]
+    },
+    "StoreSettings": {
+      "title": "StoreSettings",
+      "description": "Konfigurasi publik toko, logo, dan aturan reward",
+      "type": "object",
+      "properties": {
+        "storeName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "tagline": { "type": "string", "maxLength": 200 },
+        "address": { "type": "string", "maxLength": 250 },
+        "whatsappNumber": { "type": "string", "maxLength": 20 },
+        "customLogoUrl": { "type": "string", "maxLength": 150000 },
+        "waOpeningTemplate": { "type": "string", "maxLength": 300 },
+        "waClosingTemplate": { "type": "string", "maxLength": 300 },
+        "rewardSettings": { "type": "object" },
+        "spreadsheetConfig": { "type": "object" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["storeName"]
+    }
+  },
+  "firestore": {
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/Product" },
+      "description": "Katalog produk jajanan yang dapat dilihat publik dan dikelola admin"
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/Order" },
+      "description": "Pesanan pelanggan dengan isolasi PII untuk pemilik atau admin"
+    },
+    "/customers/{customerId}": {
+      "schema": { "$ref": "#/entities/CustomerAccount" },
+      "description": "Data akun pelanggan terdaftar dengan isolasi PII"
+    },
+    "/expenses/{expenseId}": {
+      "schema": { "$ref": "#/entities/Expense" },
+      "description": "Pengeluaran operasional internal khusus admin"
+    },
+    "/reward_claims/{claimId}": {
+      "schema": { "$ref": "#/entities/RewardClaim" },
+      "description": "Klaim reward pemenang bulanan khusus pemilik atau admin"
+    },
+    "/leaderboard/{entryId}": {
+      "schema": { "$ref": "#/entities/PublicWinnerSummary" },
+      "description": "Peringkat hasil sementara dan pemenang bulanan bebas PII untuk etalase"
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/StoreSettings" },
+      "description": "Pengaturan identitas kedai dan program reward"
+    }
+  }
+}

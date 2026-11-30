@@ -1,0 +1,680 @@
+import { useMemo, useState } from 'react';
+import {
+  Award,
+  Crown,
+  Gift,
+  Heart,
+  Lock,
+  MapPin,
+  Minus,
+  Plus,
+  Search,
+  ShoppingBag,
+  Sparkles,
+  Star,
+  User,
+  UtensilsCrossed,
+  X,
+} from 'lucide-react';
+import type {
+  CartItem,
+  CustomerAccount,
+  Product,
+  ProductCategory,
+  StoreSettings,
+} from '../types';
+import {
+  calculateCartTotals,
+  doesCustomerMatchWinner,
+  formatMonthLabel,
+  type StorefrontRewardStatus,
+} from '../utils/business';
+import { formatRupiah } from '../utils/format';
+import { BrandLogo } from './BrandLogo';
+import { ProductArtwork } from './ProductArtwork';
+
+interface StorefrontViewProps {
+  products: Product[];
+  settings: StoreSettings;
+  cart: CartItem[];
+  onAddToCart: (product: Product) => void;
+  onUpdateCartQty: (productId: string, nextQty: number) => void;
+  onOpenCart: () => void;
+  onOpenLogin: () => void;
+  onOpenAdmin: () => void;
+  onOpenCustomerAccount: () => void;
+  isAdminLoggedIn: boolean;
+  loggedInCustomer: CustomerAccount | null;
+  rewardStatus: StorefrontRewardStatus;
+}
+
+type CategoryFilter = 'Semua' | ProductCategory;
+
+export function StorefrontView({
+  products,
+  settings,
+  cart,
+  onAddToCart,
+  onUpdateCartQty,
+  onOpenCart,
+  onOpenLogin,
+  onOpenAdmin,
+  onOpenCustomerAccount,
+  isAdminLoggedIn,
+  loggedInCustomer,
+  rewardStatus,
+}: StorefrontViewProps) {
+  const [searchQuery, setSearchQuery] = useState('');
+  const [activeCategory, setActiveCategory] = useState<CategoryFilter>('Semua');
+
+  const cartMap = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const item of cart) {
+      map.set(item.product.id, item.quantity);
+    }
+    return map;
+  }, [cart]);
+
+  const { subtotal, totalQty } = useMemo(() => calculateCartTotals(cart), [cart]);
+
+  const filteredProducts = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return products.filter((p) => {
+      if (activeCategory !== 'Semua' && p.category !== activeCategory) return false;
+      if (!q) return true;
+      return (
+        p.name.toLowerCase().includes(q) ||
+        p.description.toLowerCase().includes(q) ||
+        p.category.toLowerCase().includes(q)
+      );
+    });
+  }, [products, activeCategory, searchQuery]);
+
+  const availableCount = useMemo(
+    () => products.filter((p) => p.available).length,
+    [products]
+  );
+
+  const isLoggedInWinner = useMemo(() => {
+    if (!loggedInCustomer || !rewardStatus.isOfficial) return false;
+    return rewardStatus.winners.some((w) => doesCustomerMatchWinner(loggedInCustomer, w));
+  }, [loggedInCustomer, rewardStatus]);
+
+  const winnerQuota = settings.rewardSettings?.winnerCount || 3;
+
+  const handleAccountAction = () => {
+    if (loggedInCustomer) {
+      onOpenCustomerAccount();
+    } else if (isAdminLoggedIn) {
+      onOpenAdmin();
+    } else {
+      onOpenLogin();
+    }
+  };
+
+  const scrollToSection = (id: string) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
+
+  return (
+    <div className="relative z-10 min-h-screen flex flex-col text-[#231521]">
+      {/* Header Utama */}
+      <header className="sticky top-0 z-30 border-b border-pink-100 bg-white/85 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 md:gap-4">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <BrandLogo
+                logoUrl={settings.customLogoUrl}
+                storeName={settings.storeName}
+                size="md"
+              />
+              <div className="min-w-0">
+                <h1 className="font-display text-base sm:text-xl font-extrabold tracking-tight text-[#231521] truncate">
+                  {settings.storeName}
+                </h1>
+                <p className="text-xs sm:text-sm text-pink-700 truncate">{settings.tagline}</p>
+              </div>
+            </div>
+
+            {/* Tombol ikon minimalis khusus HP */}
+            <div className="flex items-center gap-2 md:hidden shrink-0">
+              <button
+                type="button"
+                onClick={onOpenCart}
+                aria-label={`Buka keranjang belanja (${totalQty} item)`}
+                className="relative w-10 h-10 rounded-xl bg-[#FDF2F8] border border-pink-200 flex items-center justify-center text-pink-700"
+              >
+                <ShoppingBag className="w-4 h-4" />
+                {totalQty > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-[#FF1493] text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums">
+                    {totalQty}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={handleAccountAction}
+                aria-label={
+                  loggedInCustomer
+                    ? 'Buka akun pelanggan'
+                    : isAdminLoggedIn
+                    ? 'Buka panel admin'
+                    : 'Login akun'
+                }
+                className="w-10 h-10 rounded-xl border border-pink-200 bg-[#FDF2F8] flex items-center justify-center text-pink-700 hover:bg-pink-100 transition-colors"
+              >
+                {loggedInCustomer?.avatarUrl ? (
+                  <img
+                    src={loggedInCustomer.avatarUrl}
+                    alt={loggedInCustomer.name}
+                    referrerPolicy="no-referrer"
+                    className="w-6 h-6 rounded-full object-cover"
+                  />
+                ) : isAdminLoggedIn ? (
+                  <Lock className="w-4 h-4" />
+                ) : (
+                  <User className="w-4 h-4" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-3 w-full md:w-auto">
+            <div className="relative flex-1 md:w-72">
+              <Search className="w-4 h-4 text-pink-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <label htmlFor="storefront-search" className="sr-only">
+                Cari menu jajanan
+              </label>
+              <input
+                id="storefront-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari jajanan favorit..."
+                className="w-full pl-10 pr-8 py-2.5 rounded-2xl border border-pink-200 bg-white/90 text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-pink-500/25 focus:border-pink-500 transition-all"
+              />
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => setSearchQuery('')}
+                  aria-label="Hapus pencarian"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-6 h-6 rounded-full flex items-center justify-center text-slate-400 hover:text-pink-700"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            <button
+              type="button"
+              onClick={onOpenCart}
+              aria-label={`Buka keranjang belanja (${totalQty} item)`}
+              className="hidden lg:inline-flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-[#FDF2F8] border border-pink-200 text-sm font-semibold text-pink-700 hover:bg-pink-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <ShoppingBag className="w-4 h-4" />
+              <span>Keranjang</span>
+              <span className="font-mono tabular-nums font-bold">({totalQty})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleAccountAction}
+              className="hidden lg:inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
+            >
+              {loggedInCustomer ? (
+                <>
+                  {loggedInCustomer.avatarUrl ? (
+                    <img
+                      src={loggedInCustomer.avatarUrl}
+                      alt={loggedInCustomer.name}
+                      referrerPolicy="no-referrer"
+                      className="w-5 h-5 rounded-full object-cover"
+                    />
+                  ) : (
+                    <User className="w-3.5 h-3.5" />
+                  )}
+                  <span className="max-w-[120px] truncate">{loggedInCustomer.name}</span>
+                </>
+              ) : isAdminLoggedIn ? (
+                <>
+                  <Lock className="w-3.5 h-3.5" />
+                  <span>Panel Admin</span>
+                </>
+              ) : (
+                <>
+                  <User className="w-3.5 h-3.5" />
+                  <span>Login</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="flex-1">
+        {/* Hero Banner */}
+        <section className="bg-gradient-to-br from-[#FDF2F8]/85 via-white/80 to-[#FCE7F3]/75 backdrop-blur-[2px] border-b border-pink-100">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+            <div className="max-w-2xl space-y-2.5 sm:space-y-3">
+              <p className="text-xs font-semibold tracking-wide text-pink-700 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-[#FF1493]" />
+                <span>Pesan Langsung · Kirim Struk Otomatis ke WhatsApp</span>
+              </p>
+              <h2 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#231521] leading-tight [text-wrap:balance]">
+                Jajanan Favorit Keluarga &amp; Anak Muda, Selalu Segar Setiap Hari
+              </h2>
+              <p className="text-xs sm:text-base text-slate-600 leading-relaxed max-w-xl">
+                Pilih makanan gurih, camilan manis, dan minuman segar favoritmu. Tinggal tambah ke
+                keranjang dan konfirmasi langsung ke WhatsApp kedai.
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs text-slate-600">
+                {settings.address.trim() && (
+                  <>
+                    <span className="inline-flex items-center gap-1.5">
+                      <MapPin className="w-3.5 h-3.5 text-pink-600" />
+                      {settings.address}
+                    </span>
+                    <span aria-hidden="true">·</span>
+                  </>
+                )}
+                <span className="tabular-nums font-medium text-pink-700">
+                  {availableCount} menu siap dipesan hari ini
+                </span>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:w-auto lg:w-[390px] shrink-0">
+              <div className="rounded-2xl bg-white/95 border border-pink-100 p-3.5 sm:p-4 shadow-xs">
+                <p className="text-xs text-slate-500">Pengambilan</p>
+                <p className="font-display font-bold text-sm text-[#231521] mt-1 whitespace-nowrap">
+                  Ambil &amp; Antar
+                </p>
+                <p className="text-[11px] sm:text-xs text-pink-700 mt-0.5">Fleksibel</p>
+              </div>
+              <div className="rounded-2xl bg-white/95 border border-pink-100 p-3.5 sm:p-4 shadow-xs">
+                <p className="text-xs text-slate-500">Pembayaran</p>
+                <p className="font-display font-bold text-[13px] text-[#231521] mt-1 whitespace-nowrap">
+                  QRIS · Transfer · Tunai
+                </p>
+                <p className="text-[11px] sm:text-xs text-pink-700 mt-0.5">Praktis</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Pemenang Reward Bulanan / Hasil Sementara Top-N */}
+        {rewardStatus.monthKey && rewardStatus.winners.length > 0 && (
+          <section
+            id="monthly-winners-section"
+            aria-labelledby="monthly-winners-heading"
+            className="max-w-6xl mx-auto px-4 sm:px-6 pt-8"
+          >
+            <div className="rounded-2xl border border-pink-200 bg-gradient-to-br from-[#FDF2F8]/95 via-white/95 to-[#FCE7F3]/90 p-5 sm:p-6 space-y-4 shadow-xs">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <p className="text-xs font-bold text-pink-700 flex items-center gap-1.5">
+                    <Award className="w-4 h-4 text-[#FF1493]" />
+                    <span>
+                      {rewardStatus.isOfficial
+                        ? `Pengumuman Resmi Akhir Bulan · ${formatMonthLabel(rewardStatus.monthKey)}`
+                        : `Hasil Sementara (Top ${winnerQuota} Pemenang) · ${formatMonthLabel(rewardStatus.monthKey)}`}
+                    </span>
+                  </p>
+                  <h2
+                    id="monthly-winners-heading"
+                    className="font-display text-lg sm:text-xl font-extrabold text-[#231521] mt-1"
+                  >
+                    {rewardStatus.isOfficial
+                      ? 'Pemenang Reward Pelanggan Setia'
+                      : 'Klasemen Sementara Reward Pelanggan'}
+                  </h2>
+                  {!rewardStatus.isOfficial && (
+                    <p className="text-xs text-slate-600 mt-0.5">
+                      Penentuan pemenang resmi diumumkan pada akhir bulan. Klaim reward khusus bagi pemenang Juara 1 s.d. {winnerQuota}.
+                    </p>
+                  )}
+                </div>
+
+                {rewardStatus.isOfficial && (isLoggedInWinner || !loggedInCustomer) && (
+                  <button
+                    type="button"
+                    onClick={isLoggedInWinner ? onOpenCustomerAccount : onOpenLogin}
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold hover:brightness-105 transition-all self-start sm:self-auto whitespace-nowrap"
+                  >
+                    <Gift className="w-4 h-4" />
+                    <span>
+                      {isLoggedInWinner ? 'Klaim Reward di Akun Saya' : 'Login Pemenang untuk Klaim'}
+                    </span>
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                {rewardStatus.winners.map((winner) => {
+                  const RankIcon =
+                    winner.rank === 1 ? Crown : winner.rank === 2 ? Star : Heart;
+                  return (
+                    <article
+                      key={`${winner.monthKey}-${winner.rank}`}
+                      className="rounded-2xl border border-pink-100 bg-white p-4 flex flex-col justify-between gap-2.5"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <p className="text-xs font-bold text-pink-700 flex items-center gap-1">
+                            <RankIcon className="w-3.5 h-3.5" />
+                            <span>
+                              {rewardStatus.isOfficial
+                                ? `Juara ${winner.rank}`
+                                : `Sementara #${winner.rank}`}
+                            </span>
+                          </p>
+                          <h3 className="font-display text-base font-bold text-[#231521] mt-0.5">
+                            {winner.name}
+                          </h3>
+                        </div>
+                        <span className="text-xs font-mono font-semibold text-slate-600 tabular-nums">
+                          {winner.orderCount}x order
+                        </span>
+                      </div>
+
+                      <div className="pt-2 border-t border-pink-50 flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-[11px] text-slate-500">Hadiah Reward</p>
+                          <p className="text-xs font-semibold text-[#231521] truncate">
+                            {winner.prizeTitle}
+                          </p>
+                        </div>
+                        <span className="text-xs font-mono font-bold text-pink-700 tabular-nums shrink-0">
+                          {formatRupiah(winner.totalSpent)}
+                        </span>
+                      </div>
+                    </article>
+                  );
+                })}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Filter Kategori & Katalog Produk */}
+        <section
+          id="katalog-menu"
+          className="max-w-6xl mx-auto px-4 sm:px-6 py-8 pb-28 space-y-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
+            <div
+              role="tablist"
+              aria-label="Filter kategori menu"
+              className="inline-flex items-center gap-1.5 p-1.5 rounded-2xl bg-white/90 border border-pink-100 self-start shadow-xs"
+            >
+              {(['Semua', 'Makanan', 'Minuman'] as CategoryFilter[]).map((cat) => {
+                const active = activeCategory === cat;
+                return (
+                  <button
+                    key={cat}
+                    role="tab"
+                    type="button"
+                    aria-selected={active}
+                    onClick={() => setActiveCategory(cat)}
+                    className={`px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all whitespace-nowrap shrink-0 ${
+                      active
+                        ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-sm shadow-pink-500/20'
+                        : 'text-slate-600 hover:text-pink-700'
+                    }`}
+                  >
+                    {cat}
+                  </button>
+                );
+              })}
+            </div>
+
+            <p className="text-xs sm:text-sm text-slate-500 tabular-nums">
+              Menampilkan <strong className="text-slate-900">{filteredProducts.length}</strong> menu
+              {searchQuery ? ` untuk "${searchQuery}"` : ''}
+            </p>
+          </div>
+
+          {products.length === 0 ? (
+            <div className="rounded-2xl border border-pink-100 bg-white/90 backdrop-blur-xs py-14 px-6 text-center space-y-2.5">
+              <ShoppingBag className="w-10 h-10 text-pink-400 mx-auto" />
+              <p className="font-display font-bold text-lg text-[#231521]">
+                Belum ada menu jajanan yang ditambahkan
+              </p>
+              <p className="text-sm text-slate-600 max-w-md mx-auto">
+                Etalase saat ini masih kosong. Admin dapat menambahkan menu makanan dan minuman
+                melalui Panel Admin.
+              </p>
+            </div>
+          ) : filteredProducts.length === 0 ? (
+            <div className="rounded-2xl border border-pink-100 bg-white/90 backdrop-blur-xs py-14 px-6 text-center space-y-3">
+              <p className="font-display font-bold text-lg text-[#231521]">
+                Menu tidak ditemukan
+              </p>
+              <p className="text-sm text-slate-600 max-w-md mx-auto">
+                Coba ganti kata kunci pencarian atau pilih kategori Semua untuk melihat seluruh
+                jajanan.
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setSearchQuery('');
+                  setActiveCategory('Semua');
+                }}
+                className="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-pink-600 text-white text-sm font-semibold hover:bg-pink-700 transition-colors"
+              >
+                Tampilkan Semua Menu
+              </button>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+              {filteredProducts.map((product) => {
+                const qtyInCart = cartMap.get(product.id) ?? 0;
+                return (
+                  <article
+                    key={product.id}
+                    className="group rounded-2xl border border-pink-100 bg-white/95 overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col"
+                  >
+                    <div className="aspect-[4/3] w-full relative overflow-hidden">
+                      <ProductArtwork
+                        imageUrl={product.imageUrl}
+                        artworkId={product.artworkId}
+                        name={product.name}
+                        category={product.category}
+                      />
+                      {!product.available && (
+                        <div className="absolute inset-0 bg-white/75 backdrop-blur-[1px] flex items-center justify-center">
+                          <span className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold tracking-wide">
+                            Stok Habis
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5">
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2 text-xs text-slate-500">
+                          <span className="font-medium text-pink-700">{product.category}</span>
+                          <span aria-hidden="true">·</span>
+                          <span
+                            className={
+                              product.available
+                                ? 'text-emerald-700 font-medium'
+                                : 'text-rose-600 font-medium'
+                            }
+                          >
+                            {product.available ? 'Tersedia' : 'Habis'}
+                          </span>
+                        </div>
+
+                        <h3 className="font-display text-base sm:text-lg font-bold text-[#231521] leading-snug">
+                          {product.name}
+                        </h3>
+
+                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2">
+                          {product.description}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-pink-50">
+                        <span className="font-mono text-base font-bold text-[#231521] tabular-nums">
+                          {formatRupiah(product.price)}
+                        </span>
+
+                        {!product.available ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="px-4 py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold cursor-not-allowed whitespace-nowrap"
+                          >
+                            Habis
+                          </button>
+                        ) : qtyInCart > 0 ? (
+                          <div className="flex items-center rounded-xl border border-pink-300 bg-[#FDF2F8]">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCartQty(product.id, qtyInCart - 1)}
+                              aria-label={`Kurangi ${product.name}`}
+                              className="w-9 h-9 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-l-xl transition-colors"
+                            >
+                              <Minus className="w-4 h-4" />
+                            </button>
+                            <span className="w-8 text-center text-xs font-mono font-bold text-pink-900 tabular-nums">
+                              {qtyInCart}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateCartQty(product.id, qtyInCart + 1)}
+                              aria-label={`Tambah ${product.name}`}
+                              className="w-9 h-9 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-r-xl transition-colors"
+                            >
+                              <Plus className="w-4 h-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onAddToCart(product)}
+                            aria-label={`Tambah ${product.name} ke keranjang`}
+                            className="inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] hover:brightness-105 text-white text-xs sm:text-sm font-semibold shadow-xs shadow-pink-500/20 transition-all whitespace-nowrap shrink-0"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span className="hidden sm:inline">Tambah</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      </main>
+
+      <footer className="border-t border-pink-100 bg-white/85 backdrop-blur-xs py-6 pb-24 lg:pb-6 px-4 sm:px-6">
+        <div className="max-w-6xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-3 text-xs text-slate-600">
+          <p className="font-medium text-slate-700">
+            © {new Date().getFullYear()} {settings.storeName}
+            {settings.address.trim() ? ` · ${settings.address}` : ''}
+          </p>
+          <p className="text-pink-700 font-medium">{settings.tagline}</p>
+        </div>
+      </footer>
+
+      {/* Floating Menu Bar untuk HP & Tablet (Minimalis & Fleksibel) */}
+      <nav
+        aria-label="Menu mengambang etalase"
+        className="lg:hidden fixed bottom-3 inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 z-40 flex items-center justify-around sm:justify-center gap-1.5 px-2.5 py-2 rounded-2xl bg-white/95 backdrop-blur-md border border-pink-200 shadow-xl shadow-pink-500/15"
+      >
+        <button
+          type="button"
+          onClick={() => scrollToSection('katalog-menu')}
+          aria-label="Lihat katalog menu"
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-[#FDF2F8] hover:text-pink-700 transition-colors"
+        >
+          <UtensilsCrossed className="w-4 h-4 text-pink-600" />
+          <span className="hidden sm:inline">Menu</span>
+        </button>
+
+        {rewardStatus.monthKey && rewardStatus.winners.length > 0 && (
+          <button
+            type="button"
+            onClick={() => scrollToSection('monthly-winners-section')}
+            aria-label="Lihat peringkat pemenang reward"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-slate-700 hover:bg-[#FDF2F8] hover:text-pink-700 transition-colors"
+          >
+            <Award className="w-4 h-4 text-pink-600" />
+            <span className="hidden sm:inline">Juara</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={onOpenCart}
+          aria-label={`Keranjang belanja ${totalQty} item`}
+          className={`relative inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+            totalQty > 0
+              ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-sm shadow-pink-500/25'
+              : 'bg-[#FDF2F8] text-pink-700'
+          }`}
+        >
+          <ShoppingBag className="w-4 h-4" />
+          <span className="font-mono tabular-nums">
+            {totalQty > 0 ? `${totalQty} · ${formatRupiah(subtotal)}` : '0'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleAccountAction}
+          aria-label={
+            loggedInCustomer
+              ? 'Akun saya'
+              : isAdminLoggedIn
+              ? 'Panel Admin'
+              : 'Login'
+          }
+          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-semibold text-pink-700 bg-[#FDF2F8] hover:bg-pink-100 transition-colors"
+        >
+          {isAdminLoggedIn ? (
+            <Lock className="w-4 h-4" />
+          ) : (
+            <User className="w-4 h-4" />
+          )}
+          <span className="hidden sm:inline">
+            {loggedInCustomer ? 'Akun' : isAdminLoggedIn ? 'Admin' : 'Login'}
+          </span>
+        </button>
+      </nav>
+
+      {/* Floating Cart Bar Khusus Desktop */}
+      {totalQty > 0 && (
+        <div className="hidden lg:flex fixed bottom-5 right-6 z-40 justify-end pointer-events-none">
+          <button
+            type="button"
+            onClick={onOpenCart}
+            className="pointer-events-auto flex items-center gap-4 px-5 py-3.5 rounded-2xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white shadow-xl shadow-pink-500/30 hover:brightness-105 transition-all"
+          >
+            <div className="flex items-center gap-2.5">
+              <ShoppingBag className="w-5 h-5" />
+              <span className="text-sm font-semibold tabular-nums">
+                {totalQty} Item di Keranjang
+              </span>
+            </div>
+            <div className="flex items-center gap-2 border-l border-white/30 pl-4">
+              <span className="font-mono font-bold text-sm tabular-nums">
+                {formatRupiah(subtotal)}
+              </span>
+              <span className="text-xs font-semibold underline underline-offset-2">
+                Checkout
+              </span>
+            </div>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}

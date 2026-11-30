@@ -1,0 +1,88 @@
+@import "tailwindcss";
+
+@theme {
+  --font-display: "Bricolage Grotesque", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, monospace;
+
+  --color-fanta-50: #fdf2f8;
+  --color-fanta-100: #fce7f3;
+  --color-fanta-200: #fbcfe8;
+  --color-fanta-400: #f472b6;
+  --color-fanta-500: #ff1493;
+  --color-fanta-600: #db2777;
+  --color-fanta-700: #be185d;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+  }
+
+  h1, h2, h3, .font-display {
+    font-family: var(--font-display);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+@keyframes kayyisaFloatSlow {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(24px, -28px, 0) scale(1.06);
+  }
+}
+
+@keyframes kayyisaFloatReverse {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(-26px, 22px, 0) scale(0.95);
+  }
+}
+
+@keyframes kayyisaDriftSparkle {
+  0%, 100% {
+    transform: translate3d(0, 0, 0) rotate(0deg) scale(0.95);
+    opacity: 0.35;
+  }
+  50% {
+    transform: translate3d(12px, -18px, 0) rotate(16deg) scale(1.1);
+    opacity: 0.72;
+  }
+}
+
+.animate-kayyisa-float {
+  animation: kayyisaFloatSlow 12s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-kayyisa-float-reverse {
+  animation: kayyisaFloatReverse 15s ease-in-out infinite;
+  will-change: transform;
+}
+
+.animate-kayyisa-sparkle {
+  animation: kayyisaDriftSparkle 8s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-kayyisa-float,
+  .animate-kayyisa-float-reverse,
+  .animate-kayyisa-sparkle {
+    animation: none !important;
+  }
+}
+
+@media print {
+  .no-print {
+    display: none !important;
+  }
+}

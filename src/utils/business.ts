@@ -1,0 +1,799 @@
+import type {
+  AdminCredentials,
+  CartItem,
+  CheckoutFormValues,
+  CustomerAccount,
+  Expense,
+  MonthlyWinner,
+  Order,
+  OrderItem,
+  OrderType,
+  PeriodFilter,
+  RewardClaim,
+  RewardPrize,
+  RewardSettings,
+  StoreBackupData,
+  StoreSettings,
+} from '../types';
+import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey } from './format';
+
+export function calculateCartTotals(items: CartItem[]): {
+  subtotal: number;
+  totalQty: number;
+  totalHpp: number;
+} {
+  let subtotal = 0;
+  let totalQty = 0;
+  let totalHpp = 0;
+
+  for (const item of items) {
+    const qty = Math.max(0, item.quantity);
+    subtotal += item.product.price * qty;
+    totalHpp += item.product.costPrice * qty;
+    totalQty += qty;
+  }
+
+  return { subtotal, totalQty, totalHpp };
+}
+
+export function toOrderItems(cartItems: CartItem[]): OrderItem[] {
+  return cartItems.map((item) => ({
+    productId: item.product.id,
+    name: item.product.name,
+    category: item.product.category,
+    quantity: item.quantity,
+    price: item.product.price,
+    costPrice: item.product.costPrice,
+  }));
+}
+
+export function generateOrderNumber(existingOrders: Order[], now: Date = new Date()): string {
+  const datePart = toLocalDateKey(now).replace(/-/g, '');
+  const prefix = `KY-${datePart}-`;
+  let maxSeq = 0;
+
+  for (const order of existingOrders) {
+    if (order.orderNumber.startsWith(prefix)) {
+      const seqStr = order.orderNumber.slice(prefix.length);
+      const seq = Number.parseInt(seqStr, 10);
+      if (Number.isFinite(seq) && seq > maxSeq) {
+        maxSeq = seq;
+      }
+    }
+  }
+
+  return `${prefix}${String(maxSeq + 1).padStart(3, '0')}`;
+}
+
+function isRepeatedDigitsPhone(digits: string): boolean {
+  const stripped = digits.replace(/^628?/, '');
+  return (stripped.length > 0 && /^(\d)\1+$/.test(stripped)) || digits.startsWith('6280');
+}
+
+export function validateCheckoutForm(form: CheckoutFormValues): Record<string, string> {
+  const errors: Record<string, string> = {};
+  const cleanName = form.customerName.trim();
+
+  if (!cleanName) {
+    errors.customerName = 'Nama pemesan wajib diisi.';
+  } else if (cleanName.length < 2 || !/[a-zA-Z\u00C0-\u024F]/.test(cleanName)) {
+    errors.customerName = 'Masukkan nama asli pemesan (minimal 2 huruf).';
+  }
+
+  const normalizedWa = normalizeWhatsAppNumber(form.customerWhatsapp);
+  if (!normalizedWa) {
+    errors.customerWhatsapp = 'Nomor WhatsApp pemesan wajib diisi.';
+  } else if (
+    normalizedWa.length < 10 ||
+    normalizedWa.length > 15 ||
+    isRepeatedDigitsPhone(normalizedWa)
+  ) {
+    errors.customerWhatsapp = 'Nomor WhatsApp tidak valid (10–15 digit angka aktif).';
+  }
+
+  if (form.orderType === 'Antar ke Alamat') {
+    const cleanAddr = form.deliveryAddress.trim();
+    if (!cleanAddr) {
+      errors.deliveryAddress = 'Alamat pengiriman wajib diisi untuk layanan antar.';
+    } else if (cleanAddr.length < 8) {
+      errors.deliveryAddress = 'Tuliskan alamat pengiriman yang lengkap (minimal 8 karakter).';
+    }
+  }
+
+  return errors;
+}
+
+export function validatePosOrderInput(input: {
+  customerName: string;
+  customerWhatsapp: string;
+  orderType: OrderType;
+  deliveryAddress: string;
+}): string | null {
+  const cleanName = input.customerName.trim();
+  if (!cleanName || cleanName.length < 2 || !/[a-zA-Z\u00C0-\u024F]/.test(cleanName)) {
+    return 'Masukkan nama asli pelanggan (minimal 2 huruf).';
+  }
+
+  if (input.customerWhatsapp.trim()) {
+    const normalized = normalizeWhatsAppNumber(input.customerWhatsapp);
+    if (normalized.length < 10 || normalized.length > 15 || isRepeatedDigitsPhone(normalized)) {
+      return 'Nomor WhatsApp pelanggan tidak valid (harus 10–15 digit atau kosongkan).';
+    }
+  }
+
+  if (input.orderType === 'Antar ke Alamat' && input.deliveryAddress.trim().length < 8) {
+    return 'Alamat pengiriman lengkap wajib diisi (minimal 8 karakter).';
+  }
+
+  return null;
+}
+
+export function validateCustomerRegistration(
+  input: {
+    name: string;
+    address: string;
+    phone: string;
+    password: string;
+  },
+  existingCustomers: CustomerAccount[],
+  excludeCustomerId?: string
+): Record<string, string> {
+  const errors: Record<string, string> = {};
+
+  if (!input.name.trim() || input.name.trim().length < 2) {
+    errors.name = 'Nama lengkap minimal 2 karakter.';
+  }
+  if (!input.address.trim() || input.address.trim().length < 5) {
+    errors.address = 'Alamat lengkap wajib diisi.';
+  }
+  const normalizedPhone = normalizeWhatsAppNumber(input.phone);
+  if (
+    !normalizedPhone ||
+    normalizedPhone.length < 10 ||
+    normalizedPhone.length > 15 ||
+    isRepeatedDigitsPhone(normalizedPhone)
+  ) {
+    errors.phone = 'Nomor HP tidak valid (10–15 digit).';
+  } else {
+    const duplicate = existingCustomers.find(
+      (c) =>
+        c.id !== excludeCustomerId &&
+        normalizeWhatsAppNumber(c.phone) === normalizedPhone
+    );
+    if (duplicate) {
+      errors.phone = 'Nomor HP ini sudah terdaftar. Silakan login.';
+    }
+  }
+
+  if (!excludeCustomerId && input.password.length < 4) {
+    errors.password = 'Password minimal 4 karakter.';
+  } else if (excludeCustomerId && input.password && input.password.length < 4) {
+    errors.password = 'Password baru minimal 4 karakter.';
+  }
+
+  return errors;
+}
+
+export function generateUniqueUsername(
+  fullName: string,
+  existingCustomers: Array<Pick<CustomerAccount, 'id' | 'username'>>,
+  excludeCustomerId?: string,
+  reservedUsernames: string[] = ['admin']
+): string {
+  const sanitized = fullName
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+
+  const base = (sanitized || 'pelanggan').slice(0, 48);
+  const used = new Set<string>(
+    reservedUsernames.map((r) => r.trim().toLowerCase()).filter(Boolean)
+  );
+
+  for (const cust of existingCustomers) {
+    if (excludeCustomerId && cust.id === excludeCustomerId) continue;
+    if (cust.username && cust.username.trim()) {
+      used.add(cust.username.trim().toLowerCase());
+    }
+  }
+
+  if (!used.has(base)) {
+    return base;
+  }
+
+  let suffix = 2;
+  while (used.has(`${base}${suffix}`)) {
+    suffix += 1;
+  }
+  return `${base}${suffix}`;
+}
+
+export function normalizeCustomerUsernames(
+  customers: CustomerAccount[],
+  reservedUsernames: string[] = ['admin']
+): CustomerAccount[] {
+  const assigned: CustomerAccount[] = [];
+  const used = new Set<string>(
+    reservedUsernames.map((r) => r.trim().toLowerCase()).filter(Boolean)
+  );
+
+  for (const customer of customers) {
+    const existingClean = (customer.username || '')
+      .toLowerCase()
+      .replace(/[^a-z0-9]/g, '');
+
+    let username = existingClean;
+    if (!username || used.has(username)) {
+      username = generateUniqueUsername(
+        customer.name || 'pelanggan',
+        assigned,
+        undefined,
+        Array.from(used)
+      );
+    }
+
+    used.add(username);
+    assigned.push({
+      ...customer,
+      username,
+    });
+  }
+
+  return assigned;
+}
+
+export function mergeRecordsPermanently<
+  T extends { id: string; updatedAt?: string },
+>(localItems: T[], remoteItems: T[], deletedIds: string[] = []): T[] {
+  const deletedSet = new Set(deletedIds);
+  const map = new Map<string, T>();
+
+  for (const local of localItems) {
+    if (!local?.id || deletedSet.has(local.id)) continue;
+    map.set(local.id, local);
+  }
+
+  for (const remote of remoteItems) {
+    if (!remote?.id || deletedSet.has(remote.id)) continue;
+    const existing = map.get(remote.id);
+    if (!existing) {
+      map.set(remote.id, remote);
+      continue;
+    }
+
+    if (existing.updatedAt && (!remote.updatedAt || existing.updatedAt > remote.updatedAt)) {
+      continue;
+    }
+    map.set(remote.id, remote);
+  }
+
+  return Array.from(map.values());
+}
+
+export function authenticateUnifiedLogin(
+  identifier: string,
+  password: string,
+  adminCreds: AdminCredentials,
+  customers: CustomerAccount[]
+):
+  | { role: 'admin' }
+  | { role: 'customer'; customer: CustomerAccount }
+  | null {
+  const cleanId = identifier.trim();
+  if (!cleanId || !password) return null;
+
+  if (cleanId === adminCreds.username && password === adminCreds.password) {
+    return { role: 'admin' };
+  }
+
+  const normalizedPhone = normalizeWhatsAppNumber(cleanId);
+  const lowerId = cleanId.toLowerCase();
+
+  const found = customers.find((c) => {
+    if (c.password !== password) return false;
+    const usernameMatch = Boolean(
+      c.username && c.username.trim().toLowerCase() === lowerId
+    );
+    const phoneMatch =
+      normalizedPhone.length >= 8 &&
+      normalizeWhatsAppNumber(c.phone) === normalizedPhone;
+    const nameMatch = c.name.trim().toLowerCase() === lowerId;
+    return usernameMatch || phoneMatch || nameMatch;
+  });
+
+  if (found) {
+    return { role: 'customer', customer: found };
+  }
+
+  return null;
+}
+
+export function buildWhatsAppReceiptText(order: Order, settings: StoreSettings): string {
+  const opening =
+    settings.waOpeningTemplate.trim() ||
+    `Halo *${settings.storeName}*, saya ingin memesan jajanan berikut:`;
+  const closing =
+    settings.waClosingTemplate.trim() ||
+    'Terima kasih! Mohon konfirmasi pesanan saya ya.';
+
+  const itemLines = order.items
+    .map(
+      (item, index) =>
+        `${index + 1}. ${item.name} (${item.quantity}x ${formatRupiah(item.price)}) = *${formatRupiah(
+          item.price * item.quantity
+        )}*`
+    )
+    .join('\n');
+
+  const lines = [
+    opening,
+    '',
+    `*No. Order:* ${order.orderNumber}`,
+    `*Waktu:* ${formatDateTime(order.createdAt)}`,
+    `*Nama Pemesan:* ${order.customerName}`,
+    `*No. WhatsApp:* ${order.customerWhatsapp}`,
+    `*Tipe Pesanan:* ${order.orderType}`,
+  ];
+
+  if (order.orderType === 'Antar ke Alamat' && order.deliveryAddress.trim()) {
+    lines.push(`*Alamat Antar:* ${order.deliveryAddress.trim()}`);
+  }
+
+  lines.push(
+    `*Metode Pembayaran:* ${order.paymentMethod}`,
+    '',
+    '*Daftar Pesanan:*',
+    itemLines,
+    '',
+    `*Total Pembayaran:* ${formatRupiah(order.totalAmount)}`
+  );
+
+  if (order.notes.trim()) {
+    lines.push(`*Catatan:* ${order.notes.trim()}`);
+  }
+
+  lines.push('', closing);
+
+  return lines.join('\n');
+}
+
+export function buildWhatsAppUrl(phone: string, text: string): string {
+  const normalized = normalizeWhatsAppNumber(phone);
+  return `https://wa.me/${normalized}?text=${encodeURIComponent(text)}`;
+}
+
+export function filterByPeriod<T>(
+  records: T[],
+  getDateStr: (item: T) => string,
+  period: PeriodFilter,
+  customRange?: { start: string; end: string },
+  now: Date = new Date()
+): T[] {
+  if (period === 'all') return records;
+
+  const todayKey = toLocalDateKey(now);
+  const currentMonthPrefix = todayKey.slice(0, 7); // YYYY-MM
+
+  return records.filter((record) => {
+    const raw = getDateStr(record);
+    const key = raw.length === 10 && /^\d{4}-\d{2}-\d{2}$/.test(raw) ? raw : toLocalDateKey(raw);
+    if (!key) return false;
+
+    if (period === 'today') {
+      return key === todayKey;
+    }
+    if (period === 'month') {
+      return key.startsWith(currentMonthPrefix);
+    }
+    if (period === 'custom') {
+      const start = customRange?.start || '';
+      const end = customRange?.end || '';
+      if (start && key < start) return false;
+      if (end && key > end) return false;
+      return true;
+    }
+    return true;
+  });
+}
+
+export interface FinancialSummary {
+  completedOrderCount: number;
+  totalOmzet: number;
+  totalHpp: number;
+  totalOperationalExpense: number;
+  totalModal: number;
+  labaBersih: number;
+  grossMarginPct: number;
+}
+
+export function calculateFinancialSummary(
+  orders: Order[],
+  expenses: Expense[]
+): FinancialSummary {
+  const completedOrders = orders.filter((o) => o.status === 'Selesai');
+  const totalOmzet = completedOrders.reduce((sum, o) => sum + o.totalAmount, 0);
+  const totalHpp = completedOrders.reduce((sum, o) => sum + o.totalCost, 0);
+  const totalOperationalExpense = expenses.reduce((sum, e) => sum + e.amount, 0);
+  const totalModal = totalHpp + totalOperationalExpense;
+  const labaBersih = totalOmzet - totalModal;
+  const grossMarginPct = totalOmzet > 0 ? Math.round((labaBersih / totalOmzet) * 1000) / 10 : 0;
+
+  return {
+    completedOrderCount: completedOrders.length,
+    totalOmzet,
+    totalHpp,
+    totalOperationalExpense,
+    totalModal,
+    labaBersih,
+    grossMarginPct,
+  };
+}
+
+export interface DailySalesPoint {
+  dateKey: string;
+  label: string;
+  omzet: number;
+  laba: number;
+  orderCount: number;
+}
+
+export function calculateSevenDaySales(
+  orders: Order[],
+  now: Date = new Date()
+): DailySalesPoint[] {
+  const dayNames = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+  const points: DailySalesPoint[] = [];
+  const map = new Map<string, DailySalesPoint>();
+
+  for (let offset = 6; offset >= 0; offset -= 1) {
+    const d = new Date(now);
+    d.setHours(0, 0, 0, 0);
+    d.setDate(d.getDate() - offset);
+    const dateKey = toLocalDateKey(d);
+    const label = `${dayNames[d.getDay()]} ${String(d.getDate()).padStart(2, '0')}/${String(
+      d.getMonth() + 1
+    ).padStart(2, '0')}`;
+    const point: DailySalesPoint = { dateKey, label, omzet: 0, laba: 0, orderCount: 0 };
+    points.push(point);
+    map.set(dateKey, point);
+  }
+
+  for (const order of orders) {
+    if (order.status !== 'Selesai') continue;
+    const key = toLocalDateKey(order.createdAt);
+    const target = map.get(key);
+    if (target) {
+      target.omzet += order.totalAmount;
+      target.laba += order.totalAmount - order.totalCost;
+      target.orderCount += 1;
+    }
+  }
+
+  return points;
+}
+
+export interface TopBuyer {
+  customerKey: string;
+  name: string;
+  whatsapp: string;
+  orderCount: number;
+  totalSpent: number;
+  lastOrderAt: string;
+}
+
+export function calculateTopBuyers(orders: Order[]): TopBuyer[] {
+  const buyers = new Map<string, TopBuyer>();
+
+  for (const order of orders) {
+    if (order.status !== 'Selesai') continue;
+
+    const cleanWa = normalizeWhatsAppNumber(order.customerWhatsapp);
+    const cleanName = order.customerName.trim() || 'Pelanggan';
+    const key = order.customerId || cleanWa || cleanName.toLowerCase();
+
+    const existing = buyers.get(key);
+    if (!existing) {
+      buyers.set(key, {
+        customerKey: key,
+        name: cleanName,
+        whatsapp: cleanWa || order.customerWhatsapp,
+        orderCount: 1,
+        totalSpent: order.totalAmount,
+        lastOrderAt: order.createdAt,
+      });
+    } else {
+      existing.orderCount += 1;
+      existing.totalSpent += order.totalAmount;
+      if (order.createdAt > existing.lastOrderAt) {
+        existing.lastOrderAt = order.createdAt;
+        existing.name = cleanName;
+        if (cleanWa) existing.whatsapp = cleanWa;
+      }
+    }
+  }
+
+  return Array.from(buyers.values()).sort((a, b) => {
+    if (b.totalSpent !== a.totalSpent) return b.totalSpent - a.totalSpent;
+    return b.orderCount - a.orderCount;
+  });
+}
+
+export function getCurrentMonthKey(now: Date = new Date()): string {
+  return toLocalDateKey(now).slice(0, 7);
+}
+
+export function formatMonthLabel(monthKey: string): string {
+  const [yearStr, monthStr] = monthKey.split('-');
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  if (!year || !month) return monthKey;
+  const d = new Date(year, month - 1, 1);
+  return new Intl.DateTimeFormat('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  }).format(d);
+}
+
+export function isEndOfMonthWindow(now: Date = new Date()): boolean {
+  const daysInMonth = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  return now.getDate() >= daysInMonth - 1;
+}
+
+export function syncRewardPrizesCount(
+  currentPrizes: RewardPrize[],
+  winnerCount: number
+): RewardPrize[] {
+  const safeCount = Math.max(1, Math.min(20, Math.round(winnerCount || 1)));
+  const result: RewardPrize[] = [];
+  for (let rank = 1; rank <= safeCount; rank += 1) {
+    const existing = currentPrizes.find((p) => p.rank === rank);
+    result.push({
+      rank,
+      title: existing?.title || `Hadiah Juara ${rank}`,
+    });
+  }
+  return result;
+}
+
+export function getActiveAnnouncedMonthKey(
+  rewardSettings: RewardSettings | undefined,
+  now: Date = new Date()
+): string {
+  if (!rewardSettings || !rewardSettings.enabled) return '';
+  if (rewardSettings.announcedMonthKey.trim()) {
+    return rewardSettings.announcedMonthKey.trim();
+  }
+  if (rewardSettings.autoAnnounceEndOfMonth && isEndOfMonthWindow(now)) {
+    return getCurrentMonthKey(now);
+  }
+  return '';
+}
+
+export function calculateMonthlyWinners(
+  orders: Order[],
+  monthKey: string,
+  rewardSettings: RewardSettings | undefined
+): MonthlyWinner[] {
+  if (!rewardSettings || !rewardSettings.enabled || !monthKey) return [];
+  const monthOrders = orders.filter(
+    (o) => o.status === 'Selesai' && toLocalDateKey(o.createdAt).startsWith(monthKey)
+  );
+  const ranked = calculateTopBuyers(monthOrders);
+  const limit = Math.max(1, rewardSettings.winnerCount || 3);
+
+  return ranked.slice(0, limit).map((buyer, idx) => {
+    const rank = idx + 1;
+    const prize = rewardSettings.prizes.find((p) => p.rank === rank);
+    return {
+      rank,
+      customerKey: buyer.customerKey,
+      name: buyer.name,
+      whatsapp: buyer.whatsapp,
+      orderCount: buyer.orderCount,
+      totalSpent: buyer.totalSpent,
+      prizeTitle: prize?.title || `Hadiah Juara ${rank}`,
+      monthKey,
+    };
+  });
+}
+
+export interface StorefrontRewardStatus {
+  monthKey: string;
+  isOfficial: boolean;
+  winners: MonthlyWinner[];
+}
+
+export function getStorefrontRewardStatus(
+  orders: Order[],
+  rewardSettings: RewardSettings | undefined,
+  now: Date = new Date()
+): StorefrontRewardStatus {
+  if (!rewardSettings || !rewardSettings.enabled) {
+    return { monthKey: '', isOfficial: false, winners: [] };
+  }
+
+  const officialMonthKey = getActiveAnnouncedMonthKey(rewardSettings, now);
+  if (officialMonthKey) {
+    return {
+      monthKey: officialMonthKey,
+      isOfficial: true,
+      winners: calculateMonthlyWinners(orders, officialMonthKey, rewardSettings),
+    };
+  }
+
+  const provisionalMonthKey = getCurrentMonthKey(now);
+  return {
+    monthKey: provisionalMonthKey,
+    isOfficial: false,
+    winners: calculateMonthlyWinners(orders, provisionalMonthKey, rewardSettings),
+  };
+}
+
+export function doesCustomerMatchWinner(
+  customer: CustomerAccount,
+  winner: MonthlyWinner
+): boolean {
+  if (winner.customerKey && winner.customerKey === customer.id) return true;
+  const custPhone = normalizeWhatsAppNumber(customer.phone);
+  const winPhone = normalizeWhatsAppNumber(winner.whatsapp);
+  if (custPhone && winPhone) {
+    return custPhone === winPhone;
+  }
+  return !winPhone && customer.name.trim().toLowerCase() === winner.name.trim().toLowerCase();
+}
+
+export function findRewardClaimForWinner(
+  claims: RewardClaim[],
+  monthKey: string,
+  rank: number
+): RewardClaim | undefined {
+  return claims.find((c) => c.monthKey === monthKey && c.rank === rank);
+}
+
+export function canCustomerClaimWinnerReward(params: {
+  customer: CustomerAccount | null;
+  winner: MonthlyWinner;
+  rewardSettings: RewardSettings | undefined;
+  announcedMonthKey: string;
+  claims: RewardClaim[];
+}): { allowed: boolean; reason?: string } {
+  const { customer, winner, rewardSettings, announcedMonthKey, claims } = params;
+  if (!customer) {
+    return { allowed: false, reason: 'Silakan login sebagai pemenang terlebih dahulu.' };
+  }
+  if (!rewardSettings?.enabled) {
+    return { allowed: false, reason: 'Program reward sedang tidak aktif.' };
+  }
+  if (!announcedMonthKey || announcedMonthKey !== winner.monthKey) {
+    return {
+      allowed: false,
+      reason: 'Reward baru dapat diklaim setelah pemenang resmi diumumkan di akhir bulan.',
+    };
+  }
+  if (winner.rank < 1 || winner.rank > rewardSettings.winnerCount) {
+    return {
+      allowed: false,
+      reason: `Klaim reward hanya tersedia bagi Juara 1 s.d. ${rewardSettings.winnerCount}.`,
+    };
+  }
+  if (!doesCustomerMatchWinner(customer, winner)) {
+    return {
+      allowed: false,
+      reason: 'Klaim reward hanya diperbolehkan untuk akun pemenang yang terdaftar.',
+    };
+  }
+  if (findRewardClaimForWinner(claims, winner.monthKey, winner.rank)) {
+    return { allowed: false, reason: 'Reward peringkat ini sudah pernah diklaim.' };
+  }
+  const alreadyClaimedByCustomer = claims.some(
+    (c) => c.monthKey === winner.monthKey && c.customerId === customer.id
+  );
+  if (alreadyClaimedByCustomer) {
+    return { allowed: false, reason: 'Akun Anda sudah mengklaim reward bulan ini.' };
+  }
+
+  return { allowed: true };
+}
+
+export function generateRewardVoucherCode(
+  monthKey: string,
+  rank: number,
+  customerId: string
+): string {
+  const compactMonth = monthKey.replace(/-/g, '');
+  const suffix = customerId.replace(/[^a-zA-Z0-9]/g, '').slice(-4).toUpperCase() || 'KAYY';
+  return `KYS-${compactMonth}-J${rank}-${suffix}`;
+}
+
+export function isValidAppsScriptUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return (
+      parsed.protocol === 'https:' &&
+      parsed.hostname === 'script.google.com' &&
+      parsed.pathname.includes('/macros/')
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function isValidSpreadsheetUrl(url: string): boolean {
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  try {
+    const parsed = new URL(trimmed);
+    return parsed.protocol === 'https:' && parsed.hostname === 'docs.google.com';
+  } catch {
+    return false;
+  }
+}
+
+function escapeCsvCell(value: string | number): string {
+  const str = String(value ?? '');
+  if (/[",\n\r]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+export function generateFinancialCsv(orders: Order[], expenses: Expense[]): string {
+  const completedOrders = orders.filter((o) => o.status === 'Selesai');
+  const summary = calculateFinancialSummary(orders, expenses);
+
+  const lines: string[] = [
+    'RINGKASAN LAPORAN KEUANGAN - KEDAI JAJANAN KAYYISA',
+    `Total Pesanan Selesai,${summary.completedOrderCount}`,
+    `Total Omzet (Pendapatan Kotor),${summary.totalOmzet}`,
+    `Total HPP Produk Terjual,${summary.totalHpp}`,
+    `Total Pengeluaran Operasional,${summary.totalOperationalExpense}`,
+    `Total Modal Keseluruhan,${summary.totalModal}`,
+    `Laba Bersih,${summary.labaBersih}`,
+    '',
+    'RINCIAN PESANAN SELESAI',
+    'No Order,Tanggal,Pelanggan,No WhatsApp,Sumber,Tipe,Pembayaran,Omzet (Rp),HPP (Rp),Laba Kotor (Rp)',
+  ];
+
+  for (const o of completedOrders) {
+    lines.push(
+      [
+        o.orderNumber,
+        toLocalDateKey(o.createdAt),
+        o.customerName,
+        o.customerWhatsapp,
+        o.source,
+        o.orderType,
+        o.paymentMethod,
+        o.totalAmount,
+        o.totalCost,
+        o.totalAmount - o.totalCost,
+      ]
+        .map(escapeCsvCell)
+        .join(',')
+    );
+  }
+
+  lines.push('', 'RINCIAN PENGELUARAN OPERASIONAL', 'Tanggal,Keterangan,Kategori,Nominal (Rp),Catatan');
+  for (const e of expenses) {
+    lines.push(
+      [e.date, e.title, e.category, e.amount, e.notes || ''].map(escapeCsvCell).join(',')
+    );
+  }
+
+  return lines.join('\r\n');
+}
+
+export function validateBackupPayload(payload: unknown): payload is StoreBackupData {
+  if (!payload || typeof payload !== 'object') return false;
+  const candidate = payload as Partial<StoreBackupData>;
+  return (
+    Array.isArray(candidate.products) &&
+    Array.isArray(candidate.orders) &&
+    Array.isArray(candidate.expenses) &&
+    Boolean(candidate.settings && typeof candidate.settings.storeName === 'string') &&
+    Boolean(candidate.credentials && typeof candidate.credentials.username === 'string')
+  );
+}

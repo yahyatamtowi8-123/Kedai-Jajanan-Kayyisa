@@ -1,0 +1,6 @@
+{
+  "name": "Kedai Jajanan Kayyisa",
+  "description": "Katalog pemesanan online jajanan kekinian, sistem kasir POS, dan manajemen omzet & laba untuk Kedai Jajanan Kayyisa.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

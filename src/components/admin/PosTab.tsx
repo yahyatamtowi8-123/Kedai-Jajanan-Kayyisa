@@ -1,0 +1,471 @@
+import { useMemo, useState, type FormEvent } from 'react';
+import { Minus, Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import type {
+  CartItem,
+  CustomerAccount,
+  Order,
+  OrderStatus,
+  OrderType,
+  PaymentMethod,
+  Product,
+  ProductCategory,
+  StoreSettings,
+} from '../../types';
+import {
+  calculateCartTotals,
+  generateOrderNumber,
+  toOrderItems,
+  validatePosOrderInput,
+} from '../../utils/business';
+import { formatRupiah, normalizeWhatsAppNumber } from '../../utils/format';
+import { ProductArtwork } from '../ProductArtwork';
+import { ReceiptModal } from '../ReceiptModal';
+
+interface PosTabProps {
+  products: Product[];
+  existingOrders: Order[];
+  customers: CustomerAccount[];
+  settings: StoreSettings;
+  onCreateOrder: (order: Order) => void;
+}
+
+export function PosTab({
+  products,
+  existingOrders,
+  customers,
+  settings,
+  onCreateOrder,
+}: PosTabProps) {
+  const [search, setSearch] = useState('');
+  const [category, setCategory] = useState<'Semua' | ProductCategory>('Semua');
+  const [cart, setCart] = useState<CartItem[]>([]);
+
+  const [selectedCustomerId, setSelectedCustomerId] = useState('');
+  const [customerName, setCustomerName] = useState('');
+  const [customerWhatsapp, setCustomerWhatsapp] = useState('');
+  const [orderType, setOrderType] = useState<OrderType>('Ambil di Tempat');
+  const [deliveryAddress, setDeliveryAddress] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('Tunai');
+  const [status, setStatus] = useState<OrderStatus>('Selesai');
+  const [notes, setNotes] = useState('');
+  const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
+  const [formError, setFormError] = useState('');
+
+  const filteredProducts = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return products.filter((p) => {
+      if (category !== 'Semua' && p.category !== category) return false;
+      if (!q) return true;
+      return p.name.toLowerCase().includes(q);
+    });
+  }, [products, category, search]);
+
+  const { subtotal, totalQty, totalHpp } = useMemo(
+    () => calculateCartTotals(cart),
+    [cart]
+  );
+
+  const addProduct = (product: Product) => {
+    if (!product.available) return;
+    setCart((prev) => {
+      const idx = prev.findIndex((i) => i.product.id === product.id);
+      if (idx === -1) return [...prev, { product, quantity: 1 }];
+      const next = [...prev];
+      next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
+      return next;
+    });
+  };
+
+  const updateQty = (productId: string, nextQty: number) => {
+    setCart((prev) => {
+      if (nextQty <= 0) return prev.filter((i) => i.product.id !== productId);
+      return prev.map((i) =>
+        i.product.id === productId ? { ...i, quantity: nextQty } : i
+      );
+    });
+  };
+
+  const handleSelectCustomer = (custId: string) => {
+    setSelectedCustomerId(custId);
+    setFormError('');
+    if (!custId) {
+      setCustomerName('');
+      setCustomerWhatsapp('');
+      setDeliveryAddress('');
+      return;
+    }
+    const found = customers.find((c) => c.id === custId);
+    if (found) {
+      setCustomerName(found.name);
+      setCustomerWhatsapp(found.phone);
+      setDeliveryAddress(found.address);
+    }
+  };
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    if (cart.length === 0) {
+      setFormError('Pilih minimal 1 menu sebelum menyimpan transaksi kasir.');
+      return;
+    }
+    const inputErr = validatePosOrderInput({
+      customerName,
+      customerWhatsapp,
+      orderType,
+      deliveryAddress,
+    });
+    if (inputErr) {
+      setFormError(inputErr);
+      return;
+    }
+
+    setFormError('');
+    const newOrder: Order = {
+      id: `ord-${Date.now()}`,
+      orderNumber: generateOrderNumber(existingOrders),
+      customerId: selectedCustomerId || undefined,
+      customerName: customerName.trim(),
+      customerWhatsapp: normalizeWhatsAppNumber(customerWhatsapp),
+      orderType,
+      deliveryAddress: orderType === 'Antar ke Alamat' ? deliveryAddress.trim() : '',
+      paymentMethod,
+      notes: notes.trim(),
+      items: toOrderItems(cart),
+      totalAmount: subtotal,
+      totalCost: totalHpp,
+      status,
+      source: 'Kasir',
+      createdAt: new Date().toISOString(),
+    };
+
+    onCreateOrder(newOrder);
+    setCreatedOrder(newOrder);
+    setCart([]);
+    setSelectedCustomerId('');
+    setCustomerName('');
+    setCustomerWhatsapp('');
+    setDeliveryAddress('');
+    setNotes('');
+  };
+
+  return (
+    <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+      {/* Kiri: Pilihan Menu */}
+      <section className="lg:col-span-7 space-y-4">
+        <div className="rounded-2xl border border-pink-100 bg-white p-4 flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <label htmlFor="pos-search" className="sr-only">
+              Cari menu di kasir
+            </label>
+            <input
+              id="pos-search"
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari menu untuk kasir..."
+              className="w-full pl-10 pr-3.5 py-2 rounded-xl border border-pink-200 text-sm focus:outline-none focus:ring-2 focus:ring-pink-500/25 focus:border-pink-500"
+            />
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#FDF2F8] border border-pink-100 self-start">
+            {(['Semua', 'Makanan', 'Minuman'] as const).map((cat) => (
+              <button
+                key={cat}
+                type="button"
+                onClick={() => setCategory(cat)}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                  category === cat
+                    ? 'bg-pink-600 text-white'
+                    : 'text-slate-600 hover:text-pink-700'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          {filteredProducts.length === 0 ? (
+            <div className="sm:col-span-2 rounded-2xl border border-dashed border-pink-200 bg-white py-10 px-4 text-center text-xs text-slate-500">
+              {products.length === 0
+                ? 'Belum ada produk. Tambahkan menu terlebih dahulu di tab Modal, Omzet & Laba.'
+                : 'Menu tidak ditemukan untuk filter pencarian ini.'}
+            </div>
+          ) : (
+            filteredProducts.map((product) => (
+              <button
+                key={product.id}
+                type="button"
+                disabled={!product.available}
+                onClick={() => addProduct(product)}
+                className={`text-left rounded-2xl border p-3 flex items-center gap-3 transition-all ${
+                  product.available
+                    ? 'border-pink-100 bg-white hover:border-pink-300 hover:shadow-xs'
+                    : 'border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed'
+                }`}
+              >
+                <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0">
+                  <ProductArtwork
+                    imageUrl={product.imageUrl}
+                    artworkId={product.artworkId}
+                    name={product.name}
+                    category={product.category}
+                  />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-bold text-[#231521] truncate">{product.name}</p>
+                  <p className="text-xs text-slate-500">
+                    {product.category} · {product.available ? 'Tersedia' : 'Habis'}
+                  </p>
+                  <p className="font-mono text-sm font-bold text-pink-700 tabular-nums mt-1">
+                    {formatRupiah(product.price)}
+                  </p>
+                </div>
+                {product.available && (
+                  <span className="w-8 h-8 rounded-xl bg-[#FDF2F8] text-pink-700 flex items-center justify-center shrink-0">
+                    <Plus className="w-4 h-4" />
+                  </span>
+                )}
+              </button>
+            ))
+          )}
+        </div>
+      </section>
+
+      {/* Kanan: Struk & Form Transaksi Kasir */}
+      <section className="lg:col-span-5 rounded-2xl border border-pink-100 bg-white p-5 space-y-4">
+        <div className="flex items-center justify-between border-b border-pink-100 pb-3">
+          <h2 className="font-display text-base font-bold text-[#231521]">
+            Transaksi Kasir Langsung
+          </h2>
+          <span className="text-xs font-mono font-semibold text-pink-700 tabular-nums">
+            {totalQty} item
+          </span>
+        </div>
+
+        {cart.length === 0 ? (
+          <p className="text-xs text-slate-500 py-6 text-center border border-dashed border-pink-200 rounded-xl">
+            Klik menu di sebelah kiri untuk menambahkan ke pesanan kasir.
+          </p>
+        ) : (
+          <ul className="divide-y divide-pink-100 max-h-56 overflow-y-auto">
+            {cart.map((item) => (
+              <li key={item.product.id} className="py-2.5 flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="text-xs font-semibold text-slate-900 truncate">
+                    {item.product.name}
+                  </p>
+                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                    {formatRupiah(item.product.price * item.quantity)}
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => updateQty(item.product.id, item.quantity - 1)}
+                    aria-label={`Kurangi ${item.product.name}`}
+                    className="w-7 h-7 rounded-lg border border-pink-200 flex items-center justify-center text-pink-700 hover:bg-pink-50"
+                  >
+                    <Minus className="w-3 h-3" />
+                  </button>
+                  <span className="w-6 text-center text-xs font-mono font-bold tabular-nums">
+                    {item.quantity}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => updateQty(item.product.id, item.quantity + 1)}
+                    aria-label={`Tambah ${item.product.name}`}
+                    className="w-7 h-7 rounded-lg border border-pink-200 flex items-center justify-center text-pink-700 hover:bg-pink-50"
+                  >
+                    <Plus className="w-3 h-3" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => updateQty(item.product.id, 0)}
+                    aria-label={`Hapus ${item.product.name}`}
+                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <form onSubmit={handleSubmit} className="space-y-3 pt-2 border-t border-pink-100">
+          {formError && (
+            <div
+              role="alert"
+              className="rounded-xl bg-rose-50 border border-rose-200 px-3 py-2 text-xs font-medium text-rose-700"
+            >
+              {formError}
+            </div>
+          )}
+
+          {customers.length > 0 && (
+            <div>
+              <label htmlFor="pos-select-customer" className="block text-xs font-medium text-slate-700 mb-1">
+                Pilih Akun Pelanggan Terdaftar (Opsional)
+              </label>
+              <select
+                id="pos-select-customer"
+                value={selectedCustomerId}
+                onChange={(e) => handleSelectCustomer(e.target.value)}
+                className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs bg-[#FDF2F8]/60 font-medium text-[#231521]"
+              >
+                <option value="">-- Input Manual / Pelanggan Baru --</option>
+                {customers.map((cust) => (
+                  <option key={cust.id} value={cust.id}>
+                    {cust.name} ({cust.phone})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label htmlFor="pos-customer" className="block text-xs font-medium text-slate-700 mb-1">
+                Nama Pelanggan <span className="text-rose-600">*</span>
+              </label>
+              <input
+                id="pos-customer"
+                type="text"
+                value={customerName}
+                onChange={(e) => {
+                  setCustomerName(e.target.value);
+                  if (selectedCustomerId) setSelectedCustomerId('');
+                }}
+                placeholder="Ketik nama asli pelanggan"
+                className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs focus:outline-none focus:ring-2 focus:ring-pink-500/25"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="pos-wa" className="block text-xs font-medium text-slate-700 mb-1">
+                No. WhatsApp (Opsional)
+              </label>
+              <input
+                id="pos-wa"
+                type="tel"
+                value={customerWhatsapp}
+                onChange={(e) => {
+                  setCustomerWhatsapp(e.target.value);
+                  if (selectedCustomerId) setSelectedCustomerId('');
+                }}
+                placeholder="0812..."
+                className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs font-mono focus:outline-none focus:ring-2 focus:ring-pink-500/25"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label htmlFor="pos-type" className="block text-xs font-medium text-slate-700 mb-1">
+                Tipe
+              </label>
+              <select
+                id="pos-type"
+                value={orderType}
+                onChange={(e) => setOrderType(e.target.value as OrderType)}
+                className="w-full px-2.5 py-2 rounded-xl border border-pink-200 text-xs bg-white"
+              >
+                <option value="Ambil di Tempat">Ambil di Tempat</option>
+                <option value="Antar ke Alamat">Antar ke Alamat</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="pos-payment" className="block text-xs font-medium text-slate-700 mb-1">
+                Pembayaran
+              </label>
+              <select
+                id="pos-payment"
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                className="w-full px-2.5 py-2 rounded-xl border border-pink-200 text-xs bg-white"
+              >
+                <option value="Tunai">Tunai</option>
+                <option value="QRIS">QRIS</option>
+                <option value="Transfer">Transfer</option>
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="pos-status" className="block text-xs font-medium text-slate-700 mb-1">
+                Status Awal
+              </label>
+              <select
+                id="pos-status"
+                value={status}
+                onChange={(e) => setStatus(e.target.value as OrderStatus)}
+                className="w-full px-2.5 py-2 rounded-xl border border-pink-200 text-xs bg-white"
+              >
+                <option value="Selesai">Selesai (Lunas)</option>
+                <option value="Diproses">Diproses</option>
+                <option value="Menunggu Konfirmasi">Menunggu Konfirmasi</option>
+              </select>
+            </div>
+          </div>
+
+          {orderType === 'Antar ke Alamat' && (
+            <div>
+              <label htmlFor="pos-address" className="block text-xs font-medium text-slate-700 mb-1">
+                Alamat Pengiriman
+              </label>
+              <input
+                id="pos-address"
+                type="text"
+                value={deliveryAddress}
+                onChange={(e) => setDeliveryAddress(e.target.value)}
+                placeholder="Alamat lengkap pelanggan"
+                className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs"
+              />
+            </div>
+          )}
+
+          <div>
+            <label htmlFor="pos-notes" className="block text-xs font-medium text-slate-700 mb-1">
+              Catatan
+            </label>
+            <input
+              id="pos-notes"
+              type="text"
+              value={notes}
+              onChange={(e) => setNotes(e.target.value)}
+              placeholder="Catatan tambahan (opsional)"
+              className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs"
+            />
+          </div>
+
+          <div className="pt-2 flex items-center justify-between border-t border-pink-100">
+            <span className="text-sm font-semibold text-slate-700">Total Tagihan</span>
+            <span className="font-mono text-lg font-bold text-pink-700 tabular-nums">
+              {formatRupiah(subtotal)}
+            </span>
+          </div>
+
+          <button
+            type="submit"
+            className="w-full inline-flex items-center justify-center gap-2 py-3 px-4 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] hover:brightness-105 text-white text-sm font-semibold shadow-sm shadow-pink-500/20 transition-all"
+          >
+            <Receipt className="w-4 h-4" />
+            <span>Simpan Transaksi &amp; Buat Struk</span>
+          </button>
+        </form>
+      </section>
+
+      <ReceiptModal
+        order={createdOrder}
+        settings={settings}
+        title="Transaksi Kasir Berhasil Disimpan"
+        subtitle="Download struk dalam bentuk PDF atau kirim nota langsung ke WhatsApp pelanggan"
+        targetPhone="customer"
+        onClose={() => setCreatedOrder(null)}
+      />
+    </div>
+  );
+}
