@@ -11,6 +11,7 @@ import { RewardSelectionView } from './components/RewardSelectionView';
 import { StorefrontView } from './components/StorefrontView';
 import { AdminLayout, type AdminTabId } from './components/admin/AdminLayout';
 import { DEFAULT_REWARD_SETTINGS, DEFAULT_SPREADSHEET_CONFIG } from './data/seed';
+import { AnnouncementsTab } from './components/admin/AnnouncementsTab';
 import { CustomersTab } from './components/admin/CustomersTab';
 import { DashboardTab } from './components/admin/DashboardTab';
 import { FinanceTab } from './components/admin/FinanceTab';
@@ -32,10 +33,13 @@ import type {
   Expense,
   MonthlyWinner,
   Order,
+  OrderGuideState,
   OrderStatus,
   Product,
+  ProductPriceOption,
   RewardClaim,
   SpreadsheetSyncConfig,
+  StoreAnnouncement,
   StoreBackupData,
   StoreSettings,
 } from './types';
@@ -44,8 +48,6 @@ import {
   syncDataToAppsScript,
 } from './utils/appsScriptSync';
 import {
-  buildWhatsAppReceiptText,
-  buildWhatsAppUrl,
   calculateCartTotals,
   canCustomerClaimWinnerReward,
   doesCustomerMatchWinner,
@@ -53,11 +55,18 @@ import {
   generateEntityId,
   generateOrderNumber,
   generateRewardVoucherCode,
+  getCartItemKey,
+  getNextMonotonicTimestamp,
+  getProductPriceOptions,
+  getProductVariations,
   getRewardOptionsForWinner,
   getStorefrontRewardStatus,
+  hasStoreSettingsChanged,
   isValidAppsScriptUrl,
   mergeRecordsPermanently,
+  mergeStoreSettingsSafely,
   normalizeCustomerUsernames,
+  resolveOrderGuideVisibility,
   toOrderItems,
 } from './utils/business';
 import {
@@ -80,12 +89,14 @@ import { normalizeWhatsAppNumber } from './utils/format';
 import {
   ORDERS_STORAGE_KEY,
   addDeletedId,
+  dismissOrderGuideState,
   loadAdminSession,
   loadCredentials,
   loadCustomerSessionId,
   loadCustomers,
   loadDeletedIds,
   loadExpenses,
+  loadOrInitOrderGuideState,
   loadOrders,
   loadProducts,
   loadRewardClaims,
@@ -137,55 +148,10 @@ function shouldAutostart(): boolean {
   }
 }
 
-function mergeSettingsSafely(
-  prev: StoreSettings,
-  remote: Partial<StoreSettings>
-): StoreSettings {
-  const preferLocal =
-    Boolean(prev.updatedAt) &&
-    (!remote.updatedAt || prev.updatedAt! > remote.updatedAt);
-  const base = preferLocal ? { ...remote, ...prev } : { ...prev, ...remote };
-  const rawLogo = String(base.customLogoUrl || '').trim();
-  const safeLogo =
-    rawLogo.startsWith('data:image/') && rawLogo.length >= 149000 ? '' : rawLogo;
-  return {
-    ...base,
-    customLogoUrl: safeLogo,
-    rewardSettings: {
-      ...DEFAULT_REWARD_SETTINGS,
-      ...(prev.rewardSettings || {}),
-      ...(remote.rewardSettings || {}),
-      ...(preferLocal ? prev.rewardSettings || {} : {}),
-    },
-    spreadsheetConfig: {
-      ...DEFAULT_SPREADSHEET_CONFIG,
-      appsScriptUrl:
-        (preferLocal
-          ? prev.spreadsheetConfig?.appsScriptUrl
-          : remote.spreadsheetConfig?.appsScriptUrl) ||
-        remote.spreadsheetConfig?.appsScriptUrl ||
-        prev.spreadsheetConfig?.appsScriptUrl ||
-        '',
-      spreadsheetUrl:
-        (preferLocal
-          ? prev.spreadsheetConfig?.spreadsheetUrl
-          : remote.spreadsheetConfig?.spreadsheetUrl) ||
-        remote.spreadsheetConfig?.spreadsheetUrl ||
-        prev.spreadsheetConfig?.spreadsheetUrl ||
-        '',
-      autoSync:
-        preferLocal
-          ? prev.spreadsheetConfig?.autoSync ?? true
-          : remote.spreadsheetConfig?.autoSync ??
-            prev.spreadsheetConfig?.autoSync ??
-            true,
-      lastSyncedAt:
-        remote.spreadsheetConfig?.lastSyncedAt ||
-        prev.spreadsheetConfig?.lastSyncedAt ||
-        '',
-    },
-  };
-}
+const SETTINGS_DEFAULTS = {
+  rewardSettings: DEFAULT_REWARD_SETTINGS,
+  spreadsheetConfig: DEFAULT_SPREADSHEET_CONFIG,
+};
 
 function hasIncomingUpdates<T extends { id: string; updatedAt?: string }>(
   localItems: T[],
@@ -236,6 +202,10 @@ export default function App() {
   const [latestOnlineOrder, setLatestOnlineOrder] = useState<Order | null>(null);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isCurrentlyFullscreen());
+  const [orderGuideState, setOrderGuideState] = useState<OrderGuideState>(() =>
+    loadOrInitOrderGuideState()
+  );
+  const [orderGuideNowMs, setOrderGuideNowMs] = useState<number>(() => Date.now());
 
   const [browserOnline, setBrowserOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
@@ -253,14 +223,17 @@ export default function App() {
     syncing: boolean;
     lastOk: boolean | null;
     lastError: string | null;
+    lastPulledAt: string | null;
   }>({
     syncing: false,
     lastOk: null,
     lastError: null,
+    lastPulledAt: null,
   });
 
   const loadingTimerRef = useRef<number | null>(null);
   const activePullPromiseRef = useRef<Promise<{ ok: boolean; message: string }> | null>(null);
+  const lastLocalSettingsSaveMsRef = useRef<number>(0);
   const firebaseBootSyncedRef = useRef(false);
   const welcomeVoiceSpokenRef = useRef(false);
   const welcomePendingGestureRef = useRef(false);
@@ -337,6 +310,30 @@ export default function App() {
   useEffect(() => {
     warmUpKayyisaVoice();
   }, []);
+
+  useEffect(() => {
+    const refreshTimer = window.setInterval(() => {
+      setOrderGuideNowMs(Date.now());
+    }, 60_000);
+    const handleFocus = () => setOrderGuideNowMs(Date.now());
+    window.addEventListener('focus', handleFocus);
+    return () => {
+      window.clearInterval(refreshTimer);
+      window.removeEventListener('focus', handleFocus);
+    };
+  }, []);
+
+  const showOrderGuide = useMemo(
+    () =>
+      resolveOrderGuideVisibility(orderGuideState, orderGuideNowMs, {
+        customerCreatedAt: loggedInCustomer?.createdAt,
+      }).visible,
+    [orderGuideState, orderGuideNowMs, loggedInCustomer?.createdAt]
+  );
+
+  const handleDismissOrderGuide = () => {
+    setOrderGuideState(dismissOrderGuideState());
+  };
 
   // Pantau perubahan mode layar penuh & terapkan layar penuh otomatis pada akses pertama
   useEffect(() => {
@@ -581,8 +578,10 @@ export default function App() {
       );
 
       const cloudSettings = latestCloudState.settings;
+      const savedRecently = Date.now() - lastLocalSettingsSaveMsRef.current < 15000;
       const shouldPushSettings =
         cloudSettings === null ||
+        savedRecently ||
         Boolean(
           snap.settings.updatedAt &&
             (!cloudSettings?.updatedAt || snap.settings.updatedAt > cloudSettings.updatedAt)
@@ -637,8 +636,14 @@ export default function App() {
       onSettings: (cloudSettings, fromCache) => {
         latestCloudState.settings = cloudSettings;
         if (cloudSettings) {
+          const forcePreferLocal = Date.now() - lastLocalSettingsSaveMsRef.current < 15000;
           setSettings((prev) => {
-            const merged = mergeSettingsSafely(prev, cloudSettings);
+            const merged = mergeStoreSettingsSafely(prev, cloudSettings, SETTINGS_DEFAULTS, {
+              forcePreferLocal,
+            });
+            if (!hasStoreSettingsChanged(prev, merged)) {
+              return prev;
+            }
             saveSettings(merged);
             return merged;
           });
@@ -756,11 +761,12 @@ export default function App() {
         setSpreadsheetSyncMeta((prev) => ({ ...prev, syncing: true }));
         const res = await pullDataFromAppsScript(appsScriptUrl);
         if (!res.ok || !res.data) {
-          setSpreadsheetSyncMeta({
+          setSpreadsheetSyncMeta((prev) => ({
             syncing: false,
             lastOk: false,
             lastError: res.message,
-          });
+            lastPulledAt: prev.lastPulledAt,
+          }));
           return { ok: false, message: res.message };
         }
 
@@ -796,24 +802,41 @@ export default function App() {
           ? mergeRecordsPermanently(snap.rewardClaims, remote.rewardClaims!, deletedIds)
           : snap.rewardClaims;
 
-        const nextSettings =
-          remote.settings || res.spreadsheetUrl
-            ? mergeSettingsSafely(snap.settings, {
-                ...(remote.settings || {}),
-                spreadsheetConfig: {
-                  ...DEFAULT_SPREADSHEET_CONFIG,
-                  ...(snap.settings.spreadsheetConfig || {}),
-                  ...(remote.settings?.spreadsheetConfig || {}),
-                  appsScriptUrl: appsScriptUrl.trim(),
-                  spreadsheetUrl:
-                    res.spreadsheetUrl ||
-                    remote.settings?.spreadsheetConfig?.spreadsheetUrl ||
-                    snap.settings.spreadsheetConfig?.spreadsheetUrl ||
-                    '',
-                  lastSyncedAt: new Date().toISOString(),
-                },
-              })
-            : snap.settings;
+        const forcePreferLocalSettings = Date.now() - lastLocalSettingsSaveMsRef.current < 15000;
+        const remoteSheetUrl =
+          res.spreadsheetUrl || remote.settings?.spreadsheetConfig?.spreadsheetUrl || '';
+        const shouldMergeRemoteSettings = Boolean(
+          remote.settings ||
+            (remoteSheetUrl && remoteSheetUrl !== (snap.settings.spreadsheetConfig?.spreadsheetUrl || ''))
+        );
+
+        let nextSettings = snap.settings;
+        if (shouldMergeRemoteSettings) {
+          const remoteCandidate: Partial<StoreSettings> = {
+            ...(remote.settings || {}),
+            ...(remoteSheetUrl
+              ? {
+                  spreadsheetConfig: {
+                    ...DEFAULT_SPREADSHEET_CONFIG,
+                    ...(remote.settings?.spreadsheetConfig || {}),
+                    appsScriptUrl: appsScriptUrl.trim(),
+                    spreadsheetUrl: remoteSheetUrl,
+                  },
+                }
+              : {}),
+          };
+          setSettings((prev) => {
+            const merged = mergeStoreSettingsSafely(prev, remoteCandidate, SETTINGS_DEFAULTS, {
+              forcePreferLocal: forcePreferLocalSettings,
+            });
+            nextSettings = merged;
+            if (!hasStoreSettingsChanged(prev, merged)) {
+              return prev;
+            }
+            saveSettings(merged);
+            return merged;
+          });
+        }
 
         if (hasRemoteProducts) {
           saveProducts(nextProducts);
@@ -834,10 +857,6 @@ export default function App() {
         if (hasRemoteClaims) {
           saveRewardClaims(nextClaims);
           setRewardClaims(nextClaims);
-        }
-        if (remote.settings || res.spreadsheetUrl) {
-          saveSettings(nextSettings);
-          setSettings(nextSettings);
         }
 
         // Jika ada pembaruan baru dari perangkat lain via Spreadsheet,
@@ -864,6 +883,7 @@ export default function App() {
           syncing: false,
           lastOk: true,
           lastError: null,
+          lastPulledAt: new Date().toISOString(),
         });
         return { ok: true, message: res.message };
       })();
@@ -997,7 +1017,16 @@ export default function App() {
             }
           }
           if (remote.settings) {
-            mergedSettings = mergeSettingsSafely(snap.settings, remote.settings);
+            mergedSettings = mergeStoreSettingsSafely(
+              snap.settings,
+              remote.settings,
+              SETTINGS_DEFAULTS,
+              {
+                forcePreferLocal:
+                  Boolean(overrides?.settings) ||
+                  Date.now() - lastLocalSettingsSaveMsRef.current < 15000,
+              }
+            );
           }
         }
 
@@ -1014,11 +1043,12 @@ export default function App() {
           deletedIds: loadDeletedIds(),
           settings: mergedSettings,
         });
-        setSpreadsheetSyncMeta({
+        setSpreadsheetSyncMeta((prev) => ({
           syncing: false,
           lastOk: pushRes.ok,
           lastError: pushRes.ok ? null : pushRes.message,
-        });
+          lastPulledAt: pushRes.ok ? new Date().toISOString() : prev.lastPulledAt,
+        }));
       })();
     },
     []
@@ -1042,28 +1072,78 @@ export default function App() {
     }
   };
 
-  const handleAddToCart = (product: Product) => {
+  const handleAddToCart = (
+    product: Product,
+    selection?: { priceOption?: ProductPriceOption; variation?: string }
+  ) => {
     if (!product.available) return;
+    const options = getProductPriceOptions(product);
+    const chosenOption = selection?.priceOption || options[0];
+    const variations = getProductVariations(product);
+    const chosenVariation = selection?.variation?.trim() || variations[0] || undefined;
+    const cartKey = getCartItemKey(product.id, chosenOption?.id, chosenVariation);
+
     setCart((prev) => {
-      const idx = prev.findIndex((item) => item.product.id === product.id);
-      if (idx === -1) return [...prev, { product, quantity: 1 }];
+      const idx = prev.findIndex(
+        (item) =>
+          (item.cartKey ||
+            getCartItemKey(
+              item.product.id,
+              item.selectedPriceOption?.id,
+              item.selectedVariation
+            )) === cartKey
+      );
+      if (idx === -1) {
+        return [
+          ...prev,
+          {
+            cartKey,
+            product,
+            quantity: 1,
+            selectedPriceOption: chosenOption,
+            selectedVariation: chosenVariation,
+          },
+        ];
+      }
       const next = [...prev];
       next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
       return next;
     });
   };
 
-  const handleUpdateCartQty = (productId: string, nextQty: number) => {
+  const handleUpdateCartQty = (cartKeyOrProductId: string, nextQty: number) => {
+    const matchesTarget = (item: CartItem) => {
+      const itemKey =
+        item.cartKey ||
+        getCartItemKey(
+          item.product.id,
+          item.selectedPriceOption?.id,
+          item.selectedVariation
+        );
+      return itemKey === cartKeyOrProductId || item.product.id === cartKeyOrProductId;
+    };
+
     setCart((prev) => {
-      if (nextQty <= 0) return prev.filter((item) => item.product.id !== productId);
+      if (nextQty <= 0) return prev.filter((item) => !matchesTarget(item));
       return prev.map((item) =>
-        item.product.id === productId ? { ...item, quantity: nextQty } : item
+        matchesTarget(item) ? { ...item, quantity: nextQty } : item
       );
     });
   };
 
-  const handleRemoveCartItem = (productId: string) => {
-    setCart((prev) => prev.filter((item) => item.product.id !== productId));
+  const handleRemoveCartItem = (cartKeyOrProductId: string) => {
+    setCart((prev) =>
+      prev.filter((item) => {
+        const itemKey =
+          item.cartKey ||
+          getCartItemKey(
+            item.product.id,
+            item.selectedPriceOption?.id,
+            item.selectedVariation
+          );
+        return itemKey !== cartKeyOrProductId && item.product.id !== cartKeyOrProductId;
+      })
+    );
   };
 
   const handleCustomerCheckout = (form: CheckoutFormValues) => {
@@ -1104,19 +1184,6 @@ export default function App() {
     setIsCartOpen(false);
     setLatestOnlineOrder(newOrder);
     playKayyisaVoice('order_confirmed');
-
-    const storeWa = normalizeWhatsAppNumber(settings.whatsappNumber);
-    if (storeWa) {
-      const receiptText = buildWhatsAppReceiptText(newOrder, settings);
-      const waUrl = buildWhatsAppUrl(storeWa, receiptText);
-      const anchor = document.createElement('a');
-      anchor.href = waUrl;
-      anchor.target = '_blank';
-      anchor.rel = 'noopener noreferrer';
-      document.body.appendChild(anchor);
-      anchor.click();
-      document.body.removeChild(anchor);
-    }
   };
 
   const handleAdminLoginSuccess = () => {
@@ -1296,7 +1363,8 @@ export default function App() {
   };
 
   const handleUpdateOrderStatus = (orderId: string, nextStatus: OrderStatus) => {
-    const now = new Date().toISOString();
+    const existing = orders.find((o) => o.id === orderId);
+    const now = getNextMonotonicTimestamp(existing?.updatedAt);
     const nextOrders = orders.map((o) =>
       o.id === orderId ? { ...o, status: nextStatus, updatedAt: now } : o
     );
@@ -1327,11 +1395,12 @@ export default function App() {
   };
 
   const handleSaveProduct = (product: Product) => {
+    const existing = products.find((p) => p.id === product.id);
     const stamped: Product = {
       ...product,
-      updatedAt: new Date().toISOString(),
+      updatedAt: getNextMonotonicTimestamp(existing?.updatedAt),
     };
-    const exists = products.some((p) => p.id === stamped.id);
+    const exists = Boolean(existing);
     const nextProducts = exists
       ? products.map((p) => (p.id === stamped.id ? stamped : p))
       : [stamped, ...products];
@@ -1380,7 +1449,7 @@ export default function App() {
   const handleAddExpense = (expense: Expense) => {
     const stamped: Expense = {
       ...expense,
-      updatedAt: new Date().toISOString(),
+      updatedAt: getNextMonotonicTimestamp(expense.updatedAt),
     };
     const nextExpenses = [stamped, ...expenses];
     latestDataRef.current = { ...latestDataRef.current, expenses: nextExpenses };
@@ -1407,9 +1476,10 @@ export default function App() {
   };
 
   const handleSaveSettings = (nextSettings: StoreSettings) => {
+    lastLocalSettingsSaveMsRef.current = Date.now();
     const stamped: StoreSettings = {
       ...nextSettings,
-      updatedAt: new Date().toISOString(),
+      updatedAt: getNextMonotonicTimestamp(latestDataRef.current.settings.updatedAt),
     };
     latestDataRef.current = { ...latestDataRef.current, settings: stamped };
     setSettings(stamped);
@@ -1419,6 +1489,15 @@ export default function App() {
       console.warn('Cloud settings save warning:', err)
     );
     triggerAutoSpreadsheetSync({ settings: stamped });
+  };
+
+  const handleSaveAnnouncements = (nextAnnouncements: StoreAnnouncement[]) => {
+    const currentSettings = latestDataRef.current.settings;
+    handleSaveSettings({
+      ...currentSettings,
+      announcements: nextAnnouncements,
+      updatedAt: getNextMonotonicTimestamp(currentSettings.updatedAt),
+    });
   };
 
   const handleSaveCredentials = (nextCreds: AdminCredentials) => {
@@ -1590,6 +1669,7 @@ export default function App() {
       syncing: false,
       lastOk: result.ok,
       lastError: result.ok ? null : result.message,
+      lastPulledAt: result.ok ? now : spreadsheetSyncMeta.lastPulledAt,
     });
     return result;
   };
@@ -1605,7 +1685,8 @@ export default function App() {
         spreadsheetSyncing: spreadsheetSyncMeta.syncing,
         spreadsheetLastOk: spreadsheetSyncMeta.lastOk,
         spreadsheetLastError: spreadsheetSyncMeta.lastError,
-        lastSyncedAt: settings.spreadsheetConfig?.lastSyncedAt,
+        lastSyncedAt:
+          settings.spreadsheetConfig?.lastSyncedAt || spreadsheetSyncMeta.lastPulledAt || undefined,
       }),
     [
       browserOnline,
@@ -1744,6 +1825,12 @@ export default function App() {
               onDeleteExpense={handleDeleteExpense}
             />
           )}
+          {activeAdminTab === 'announcements' && (
+            <AnnouncementsTab
+              settings={settings}
+              onSaveAnnouncements={handleSaveAnnouncements}
+            />
+          )}
           {activeAdminTab === 'settings' && (
             <SettingsTab
               settings={settings}
@@ -1794,6 +1881,8 @@ export default function App() {
           onOpenRewardSelection={() => setViewMode('reward-selection')}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
+          showOrderGuide={showOrderGuide}
+          onDismissOrderGuide={handleDismissOrderGuide}
         />
       )}
 
@@ -1811,8 +1900,8 @@ export default function App() {
       <ReceiptModal
         order={latestOnlineOrder}
         settings={settings}
-        title="Pesanan Tercatat! Siap Dikirim ke WhatsApp"
-        subtitle="Download struk PDF atau kirim pesanan langsung ke WhatsApp kedai."
+        title="Pesanan Berhasil Dikonfirmasi"
+        subtitle="Simpan struk PDF atau pilih kirim ke WhatsApp jika diperlukan."
         targetPhone="store"
         onClose={() => setLatestOnlineOrder(null)}
       />

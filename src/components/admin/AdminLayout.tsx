@@ -6,6 +6,7 @@ import {
   LayoutDashboard,
   LogOut,
   Maximize2,
+  Megaphone,
   Minimize2,
   Settings,
   ShoppingBag,
@@ -24,6 +25,7 @@ export type AdminTabId =
   | 'customers'
   | 'top-buyers'
   | 'finance'
+  | 'announcements'
   | 'settings';
 
 interface AdminLayoutProps {
@@ -52,6 +54,7 @@ const NAV_ITEMS: Array<{
   { id: 'customers', label: 'Daftar Akun Pelanggan', shortLabel: 'Pelanggan', icon: Users },
   { id: 'top-buyers', label: 'Peringkat Pemesan', shortLabel: 'Juara', icon: Award },
   { id: 'finance', label: 'Modal, Omzet & Laba', shortLabel: 'Keuangan', icon: Calculator },
+  { id: 'announcements', label: 'Pengumuman', shortLabel: 'Info', icon: Megaphone },
   { id: 'settings', label: 'Pengaturan', shortLabel: 'Atur', icon: Settings },
 ];
 
@@ -237,7 +240,7 @@ export function AdminLayout({
         isOpen={floatingMenuOpen}
         onToggleOpen={() => setFloatingMenuOpen((prev) => !prev)}
         onCloseMenu={() => setFloatingMenuOpen(false)}
-        popoverHeight={330}
+        popoverHeight={370}
       >
         <div className="grid grid-cols-2 gap-2">
           {NAV_ITEMS.map((item) => {

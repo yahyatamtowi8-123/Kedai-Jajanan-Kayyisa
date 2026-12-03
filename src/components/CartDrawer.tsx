@@ -2,7 +2,6 @@ import { useEffect, useState, type FormEvent } from 'react';
 import {
   CheckCircle2,
   MapPin,
-  MessageCircle,
   Minus,
   Plus,
   ShoppingBag,
@@ -18,8 +17,14 @@ import type {
   OrderType,
   PaymentMethod,
 } from '../types';
-import { calculateCartTotals, validateCheckoutForm } from '../utils/business';
-import { formatRupiah, normalizeWhatsAppNumber } from '../utils/format';
+import {
+  calculateCartTotals,
+  getCartItemKey,
+  getProductPriceOptions,
+  resolveCartItemUnitPrice,
+  validateCheckoutForm,
+} from '../utils/business';
+import { formatRupiah } from '../utils/format';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -46,7 +51,6 @@ export function CartDrawer({
   onClose,
   items,
   loggedInCustomer,
-  storeWhatsappNumber,
   onUpdateQty,
   onRemoveItem,
   onCheckout,
@@ -70,8 +74,6 @@ export function CartDrawer({
   }, [isOpen, loggedInCustomer?.id, loggedInCustomer?.name, loggedInCustomer?.phone, loggedInCustomer?.address]);
 
   if (!isOpen) return null;
-
-  const hasStoreWhatsapp = Boolean(normalizeWhatsAppNumber(storeWhatsappNumber || ''));
 
   const { subtotal, totalQty } = calculateCartTotals(items);
 
@@ -139,56 +141,80 @@ export function CartDrawer({
               <div className="space-y-3">
                 <h3 className="text-sm font-semibold text-slate-800">Daftar Jajanan</h3>
                 <ul className="divide-y divide-pink-100 border border-pink-100 rounded-2xl bg-white overflow-hidden">
-                  {items.map((item) => (
-                    <li
-                      key={item.product.id}
-                      className="p-3.5 flex items-center justify-between gap-3"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-slate-900 truncate">
-                          {item.product.name}
-                        </p>
-                        <p className="text-xs text-slate-500 tabular-nums mt-0.5">
-                          {formatRupiah(item.product.price)} · Subtotal{' '}
-                          <span className="font-semibold text-pink-700">
-                            {formatRupiah(item.product.price * item.quantity)}
-                          </span>
-                        </p>
-                      </div>
+                  {items.map((item) => {
+                    const itemKey =
+                      item.cartKey ||
+                      getCartItemKey(
+                        item.product.id,
+                        item.selectedPriceOption?.id,
+                        item.selectedVariation
+                      );
+                    const unitPrice = resolveCartItemUnitPrice(item);
+                    const hasMultiplePrices = getProductPriceOptions(item.product).length > 1;
+                    const optLabel =
+                      item.selectedPriceOption?.label &&
+                      (hasMultiplePrices ||
+                        item.selectedPriceOption.label.toLowerCase() !== 'standar')
+                        ? item.selectedPriceOption.label
+                        : '';
+                    const detailTags = [item.selectedVariation, optLabel].filter(Boolean);
 
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="flex items-center rounded-xl border border-pink-200 bg-[#FDF2F8]">
+                    return (
+                      <li
+                        key={itemKey}
+                        className="p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-semibold text-slate-900 truncate">
+                            {item.product.name}
+                          </p>
+                          {detailTags.length > 0 && (
+                            <p className="text-[11px] font-medium text-pink-700 truncate mt-0.5">
+                              {detailTags.join(' · ')}
+                            </p>
+                          )}
+                          <p className="text-xs text-slate-500 tabular-nums mt-0.5">
+                            {formatRupiah(unitPrice)} · Subtotal{' '}
+                            <span className="font-semibold text-pink-700">
+                              {formatRupiah(unitPrice * item.quantity)}
+                            </span>
+                          </p>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <div className="flex items-center rounded-xl border border-pink-200 bg-[#FDF2F8]">
+                            <button
+                              type="button"
+                              onClick={() => onUpdateQty(itemKey, item.quantity - 1)}
+                              aria-label={`Kurangi jumlah ${item.product.name}`}
+                              className="w-8 h-8 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-l-xl transition-colors"
+                            >
+                              <Minus className="w-3.5 h-3.5" />
+                            </button>
+                            <span className="w-7 text-center text-xs font-mono font-bold text-slate-900 tabular-nums">
+                              {item.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => onUpdateQty(itemKey, item.quantity + 1)}
+                              aria-label={`Tambah jumlah ${item.product.name}`}
+                              className="w-8 h-8 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-r-xl transition-colors"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                           <button
                             type="button"
-                            onClick={() => onUpdateQty(item.product.id, item.quantity - 1)}
-                            aria-label={`Kurangi jumlah ${item.product.name}`}
-                            className="w-8 h-8 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-l-xl transition-colors"
+                            onClick={() => onRemoveItem(itemKey)}
+                            aria-label={`Hapus ${item.product.name} dari keranjang`}
+                            className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
                           >
-                            <Minus className="w-3.5 h-3.5" />
-                          </button>
-                          <span className="w-7 text-center text-xs font-mono font-bold text-slate-900 tabular-nums">
-                            {item.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => onUpdateQty(item.product.id, item.quantity + 1)}
-                            aria-label={`Tambah jumlah ${item.product.name}`}
-                            className="w-8 h-8 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-r-xl transition-colors"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
+                            <Trash2 className="w-4 h-4" />
                           </button>
                         </div>
-                        <button
-                          type="button"
-                          onClick={() => onRemoveItem(item.product.id)}
-                          aria-label={`Hapus ${item.product.name} dari keranjang`}
-                          className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
-                        >
-                          <Trash2 className="w-4 h-4" />
-                        </button>
-                      </div>
-                    </li>
-                  ))}
+                      </li>
+                    );
+                  })}
                 </ul>
               </div>
 
@@ -374,11 +400,6 @@ export function CartDrawer({
         {/* Footer Total & Checkout Button */}
         {items.length > 0 && (
           <div className="px-6 py-4 border-t border-pink-100 bg-[#FDF2F8] space-y-3">
-            {!hasStoreWhatsapp && (
-              <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
-                Nomor WhatsApp kedai belum diatur admin. Pesanan tetap tersimpan di sistem dan struk PDF dapat diunduh.
-              </p>
-            )}
             <div className="flex items-center justify-between">
               <span className="text-sm font-medium text-slate-700">Total Pembayaran</span>
               <span className="text-lg font-mono font-bold text-pink-700 tabular-nums">
@@ -390,8 +411,8 @@ export function CartDrawer({
               form="checkout-form"
               className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-2xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] hover:brightness-105 text-white font-semibold text-sm shadow-md shadow-pink-500/25 transition-all"
             >
-              <MessageCircle className="w-4 h-4" />
-              <span>{hasStoreWhatsapp ? 'Pesan via WhatsApp' : 'Simpan Pesanan & Buat Struk'}</span>
+              <CheckCircle2 className="w-4 h-4" />
+              <span>Konfirmasi Pesanan</span>
             </button>
           </div>
         )}

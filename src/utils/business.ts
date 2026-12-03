@@ -6,14 +6,17 @@ import type {
   Expense,
   MonthlyWinner,
   Order,
+  OrderGuideState,
   OrderItem,
   OrderType,
   PeriodFilter,
   Product,
   ProductCategory,
+  ProductPriceOption,
   RewardClaim,
   RewardPrize,
   RewardSettings,
+  StoreAnnouncement,
   StoreBackupData,
   StoreSettings,
 } from '../types';
@@ -27,6 +30,125 @@ export function generateEntityId(prefix: string): string {
   return `${prefix}-${Date.now()}-${String(entityCounter).padStart(3, '0')}${rand}`;
 }
 
+export function getNextMonotonicTimestamp(
+  previousIso?: string,
+  now: Date = new Date()
+): string {
+  const nowMs = now.getTime();
+  const prevMs = previousIso ? Date.parse(previousIso) : Number.NaN;
+  if (Number.isFinite(prevMs) && prevMs >= nowMs) {
+    return new Date(prevMs + 1).toISOString();
+  }
+  const isoNow = now.toISOString();
+  if (previousIso && previousIso >= isoNow) {
+    return new Date(nowMs + 1).toISOString();
+  }
+  return isoNow;
+}
+
+export function getProductPriceOptions(product: Product): ProductPriceOption[] {
+  if (Array.isArray(product.priceOptions) && product.priceOptions.length > 0) {
+    const valid = product.priceOptions
+      .filter((opt) => opt && Number.isFinite(Number(opt.price)) && Number(opt.price) > 0)
+      .map((opt, idx) => ({
+        id: opt.id || `opt-${idx + 1}`,
+        label: (opt.label || '').trim() || `Pilihan ${idx + 1}`,
+        costPrice: Math.max(0, Math.round(Number(opt.costPrice) || 0)),
+        price: Math.max(0, Math.round(Number(opt.price) || 0)),
+      }));
+    if (valid.length > 0) {
+      return valid;
+    }
+  }
+  return [
+    {
+      id: 'default',
+      label: 'Standar',
+      costPrice: Math.max(0, Math.round(Number(product.costPrice) || 0)),
+      price: Math.max(0, Math.round(Number(product.price) || 0)),
+    },
+  ];
+}
+
+export function getProductVariations(product: Product): string[] {
+  if (!Array.isArray(product.variations)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of product.variations) {
+    const clean = String(raw || '').trim();
+    const key = clean.toLowerCase();
+    if (!clean || seen.has(key)) continue;
+    seen.add(key);
+    out.push(clean);
+  }
+  return out;
+}
+
+export function getProductPriceSummary(product: Product): {
+  minPrice: number;
+  maxPrice: number;
+  minCost: number;
+  maxCost: number;
+  hasMultiplePrices: boolean;
+} {
+  const options = getProductPriceOptions(product);
+  const prices = options.map((o) => o.price);
+  const costs = options.map((o) => o.costPrice);
+  const minPrice = Math.min(...prices);
+  const maxPrice = Math.max(...prices);
+  const minCost = Math.min(...costs);
+  const maxCost = Math.max(...costs);
+  return {
+    minPrice,
+    maxPrice,
+    minCost,
+    maxCost,
+    hasMultiplePrices: options.length > 1,
+  };
+}
+
+export function getCartItemKey(
+  productId: string,
+  priceOptionId?: string,
+  variation?: string
+): string {
+  const optKey = (priceOptionId || 'default').trim() || 'default';
+  const varKey = (variation || '').trim().toLowerCase();
+  return `${productId}::${optKey}::${varKey}`;
+}
+
+export function resolveCartItemUnitPrice(item: CartItem): number {
+  if (item.selectedPriceOption && Number.isFinite(Number(item.selectedPriceOption.price))) {
+    return Math.max(0, Math.round(Number(item.selectedPriceOption.price)));
+  }
+  return Math.max(0, Math.round(Number(item.product.price) || 0));
+}
+
+export function resolveCartItemUnitCost(item: CartItem): number {
+  if (item.selectedPriceOption && Number.isFinite(Number(item.selectedPriceOption.costPrice))) {
+    return Math.max(0, Math.round(Number(item.selectedPriceOption.costPrice)));
+  }
+  return Math.max(0, Math.round(Number(item.product.costPrice) || 0));
+}
+
+export function formatOrderItemDisplayName(
+  productName: string,
+  priceOptionLabel?: string,
+  variation?: string,
+  hasMultiplePriceOptions = false
+): string {
+  const cleanVar = (variation || '').trim();
+  const cleanOpt = (priceOptionLabel || '').trim();
+  const includeOpt =
+    Boolean(cleanOpt) &&
+    (hasMultiplePriceOptions || cleanOpt.toLowerCase() !== 'standar');
+  const parts: string[] = [];
+  if (cleanVar) parts.push(cleanVar);
+  if (includeOpt) parts.push(cleanOpt);
+  if (parts.length === 0) return productName;
+  return `${productName} (${parts.join(' · ')})`;
+}
+
 export function calculateCartTotals(items: CartItem[]): {
   subtotal: number;
   totalQty: number;
@@ -38,8 +160,8 @@ export function calculateCartTotals(items: CartItem[]): {
 
   for (const item of items) {
     const qty = Math.max(0, item.quantity);
-    subtotal += item.product.price * qty;
-    totalHpp += item.product.costPrice * qty;
+    subtotal += resolveCartItemUnitPrice(item) * qty;
+    totalHpp += resolveCartItemUnitCost(item) * qty;
     totalQty += qty;
   }
 
@@ -47,14 +169,37 @@ export function calculateCartTotals(items: CartItem[]): {
 }
 
 export function toOrderItems(cartItems: CartItem[]): OrderItem[] {
-  return cartItems.map((item) => ({
-    productId: item.product.id,
-    name: item.product.name,
-    category: item.product.category,
-    quantity: item.quantity,
-    price: item.product.price,
-    costPrice: item.product.costPrice,
-  }));
+  return cartItems.map((item) => {
+    const priceOptions = getProductPriceOptions(item.product);
+    const chosenOption = item.selectedPriceOption;
+    const chosenVar = item.selectedVariation?.trim() || undefined;
+    const priceOptionLabel = chosenOption?.label?.trim() || undefined;
+    const displayName = formatOrderItemDisplayName(
+      item.product.name,
+      priceOptionLabel,
+      chosenVar,
+      priceOptions.length > 1
+    );
+
+    const orderItem: OrderItem = {
+      productId: item.product.id,
+      name: displayName,
+      category: item.product.category,
+      quantity: item.quantity,
+      price: resolveCartItemUnitPrice(item),
+      costPrice: resolveCartItemUnitCost(item),
+    };
+    if (
+      priceOptionLabel &&
+      (priceOptions.length > 1 || priceOptionLabel.toLowerCase() !== 'standar')
+    ) {
+      orderItem.priceOptionLabel = priceOptionLabel;
+    }
+    if (chosenVar) {
+      orderItem.variation = chosenVar;
+    }
+    return orderItem;
+  });
 }
 
 export function generateOrderNumber(existingOrders: Order[], now: Date = new Date()): string {
@@ -279,6 +424,100 @@ export function mergeRecordsPermanently<
   }
 
   return Array.from(map.values());
+}
+
+export function mergeStoreSettingsSafely(
+  prev: StoreSettings,
+  remote: Partial<StoreSettings>,
+  defaults: {
+    rewardSettings: RewardSettings;
+    spreadsheetConfig: NonNullable<StoreSettings['spreadsheetConfig']>;
+  },
+  options?: { forcePreferLocal?: boolean }
+): StoreSettings {
+  const preferLocal =
+    Boolean(options?.forcePreferLocal) ||
+    (Boolean(prev.updatedAt) &&
+      (!remote.updatedAt || prev.updatedAt! > remote.updatedAt));
+
+  const base = preferLocal ? { ...remote, ...prev } : { ...prev, ...remote };
+  const rawLogo = String(base.customLogoUrl || '').trim();
+  const safeLogo =
+    rawLogo.startsWith('data:image/') && rawLogo.length >= 149000 ? '' : rawLogo;
+
+  let resolvedUpdatedAt = base.updatedAt;
+  if (preferLocal && remote.updatedAt && (!prev.updatedAt || prev.updatedAt <= remote.updatedAt)) {
+    resolvedUpdatedAt = getNextMonotonicTimestamp(remote.updatedAt);
+  }
+
+  const prevReward = prev.rewardSettings || defaults.rewardSettings;
+  const remReward: Partial<RewardSettings> = remote.rewardSettings || {};
+  const mergedReward: RewardSettings = preferLocal
+    ? { ...defaults.rewardSettings, ...remReward, ...prevReward }
+    : { ...defaults.rewardSettings, ...prevReward, ...remReward };
+
+  const prevSheet = prev.spreadsheetConfig || defaults.spreadsheetConfig;
+  const remSheet: Partial<NonNullable<StoreSettings['spreadsheetConfig']>> =
+    remote.spreadsheetConfig || {};
+
+  const prevAnnouncements = Array.isArray(prev.announcements) ? prev.announcements : undefined;
+  const remAnnouncements = Array.isArray(remote.announcements) ? remote.announcements : undefined;
+  const mergedAnnouncements = preferLocal
+    ? prevAnnouncements ?? remAnnouncements ?? []
+    : remAnnouncements ?? prevAnnouncements ?? [];
+
+  return {
+    ...base,
+    customLogoUrl: safeLogo,
+    updatedAt: resolvedUpdatedAt,
+    rewardSettings: mergedReward,
+    announcements: mergedAnnouncements,
+    spreadsheetConfig: {
+      ...defaults.spreadsheetConfig,
+      appsScriptUrl:
+        (preferLocal ? prevSheet.appsScriptUrl : remSheet.appsScriptUrl) ||
+        remSheet.appsScriptUrl ||
+        prevSheet.appsScriptUrl ||
+        '',
+      spreadsheetUrl:
+        (preferLocal ? prevSheet.spreadsheetUrl : remSheet.spreadsheetUrl) ||
+        remSheet.spreadsheetUrl ||
+        prevSheet.spreadsheetUrl ||
+        '',
+      autoSync: preferLocal
+        ? prevSheet.autoSync ?? true
+        : remSheet.autoSync ?? prevSheet.autoSync ?? true,
+      lastSyncedAt: remSheet.lastSyncedAt || prevSheet.lastSyncedAt || '',
+    },
+  };
+}
+
+export function hasStoreSettingsChanged(a: StoreSettings, b: StoreSettings): boolean {
+  if (a.storeName !== b.storeName) return true;
+  if (a.tagline !== b.tagline) return true;
+  if (a.address !== b.address) return true;
+  if (a.whatsappNumber !== b.whatsappNumber) return true;
+  if (a.customLogoUrl !== b.customLogoUrl) return true;
+  if (a.waOpeningTemplate !== b.waOpeningTemplate) return true;
+  if (a.waClosingTemplate !== b.waClosingTemplate) return true;
+  if ((a.updatedAt || '') !== (b.updatedAt || '')) return true;
+  if (JSON.stringify(a.rewardSettings || null) !== JSON.stringify(b.rewardSettings || null)) {
+    return true;
+  }
+  if (JSON.stringify(a.announcements || []) !== JSON.stringify(b.announcements || [])) {
+    return true;
+  }
+  const sa = a.spreadsheetConfig;
+  const sb = b.spreadsheetConfig;
+  if (
+    (sa?.appsScriptUrl || '') !== (sb?.appsScriptUrl || '') ||
+    (sa?.spreadsheetUrl || '') !== (sb?.spreadsheetUrl || '') ||
+    Boolean(sa?.autoSync ?? true) !== Boolean(sb?.autoSync ?? true) ||
+    (sa?.lastSyncedAt || '') !== (sb?.lastSyncedAt || '')
+  ) {
+    return true;
+  }
+  return false;
 }
 
 export function authenticateUnifiedLogin(
@@ -943,4 +1182,50 @@ export function validateBackupPayload(payload: unknown): payload is StoreBackupD
     Boolean(candidate.settings && typeof candidate.settings.storeName === 'string') &&
     Boolean(candidate.credentials && typeof candidate.credentials.username === 'string')
   );
+}
+
+export const ORDER_GUIDE_TTL_MS = 24 * 60 * 60 * 1000;
+
+export function getActiveStorefrontAnnouncements(
+  settings: Pick<StoreSettings, 'announcements'>
+): StoreAnnouncement[] {
+  if (!Array.isArray(settings.announcements)) return [];
+  return settings.announcements
+    .filter(
+      (item) =>
+        Boolean(item) &&
+        Boolean(item.enabled) &&
+        Boolean(String(item.title || '').trim() || String(item.message || '').trim())
+    )
+    .sort((a, b) => {
+      const ta = a.updatedAt || a.createdAt || '';
+      const tb = b.updatedAt || b.createdAt || '';
+      return tb.localeCompare(ta);
+    });
+}
+
+export function resolveOrderGuideVisibility(
+  state: OrderGuideState | null | undefined,
+  nowMs: number = Date.now(),
+  options?: { customerCreatedAt?: string }
+): { visible: boolean; expired: boolean; dismissed: boolean } {
+  if (state?.dismissedAt) {
+    return { visible: false, expired: false, dismissed: true };
+  }
+
+  if (options?.customerCreatedAt) {
+    const custMs = Date.parse(options.customerCreatedAt);
+    if (Number.isFinite(custMs) && nowMs - custMs >= ORDER_GUIDE_TTL_MS) {
+      return { visible: false, expired: true, dismissed: false };
+    }
+  }
+
+  if (state?.firstSeenAt) {
+    const seenMs = Date.parse(state.firstSeenAt);
+    if (Number.isFinite(seenMs) && nowMs - seenMs >= ORDER_GUIDE_TTL_MS) {
+      return { visible: false, expired: true, dismissed: false };
+    }
+  }
+
+  return { visible: true, expired: false, dismissed: false };
 }

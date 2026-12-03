@@ -17,6 +17,23 @@ import type {
   StoreSettings,
 } from '../types';
 
+function stripUndefinedDeep<T>(value: T): T {
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== undefined)
+      .map((item) => stripUndefinedDeep(item)) as unknown as T;
+  }
+  if (value && typeof value === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (v === undefined) continue;
+      out[k] = stripUndefinedDeep(v);
+    }
+    return out as T;
+  }
+  return value;
+}
+
 function clampStr(val: string | undefined, max: number): string {
   return String(val ?? '').slice(0, max);
 }
@@ -32,16 +49,52 @@ function sanitizeId(raw: string): string {
 }
 
 function buildProductPayload(product: Product): Record<string, unknown> {
+  const cleanPriceOptions = Array.isArray(product.priceOptions)
+    ? product.priceOptions
+        .slice(0, 20)
+        .map((opt, idx) => ({
+          id: sanitizeId(opt.id || `opt-${idx + 1}`),
+          label: ensureMinStr(opt.label, 1, 60, `Harga ${idx + 1}`),
+          costPrice: Math.max(0, Math.min(100000000, Number(opt.costPrice) || 0)),
+          price: Math.max(0, Math.min(100000000, Number(opt.price) || 0)),
+        }))
+        .filter((opt) => opt.price > 0)
+    : [];
+
+  const cleanVariations = Array.isArray(product.variations)
+    ? Array.from(
+        new Set(
+          product.variations
+            .map((v) => clampStr(String(v ?? '').trim(), 60))
+            .filter(Boolean)
+        )
+      ).slice(0, 30)
+    : [];
+
+  const primaryOption = cleanPriceOptions[0];
+  const basePrice = primaryOption
+    ? primaryOption.price
+    : Math.max(0, Math.min(100000000, Number(product.price) || 0));
+  const baseCost = primaryOption
+    ? primaryOption.costPrice
+    : Math.max(0, Math.min(100000000, Number(product.costPrice) || 0));
+
   const payload: Record<string, unknown> = {
     id: sanitizeId(product.id),
     name: ensureMinStr(product.name, 1, 120, 'Menu'),
     category: product.category === 'Minuman' ? 'Minuman' : 'Makanan',
     description: clampStr(product.description, 500),
-    price: Math.max(0, Math.min(100000000, Number(product.price) || 0)),
-    costPrice: Math.max(0, Math.min(100000000, Number(product.costPrice) || 0)),
+    price: basePrice,
+    costPrice: baseCost,
     available: Boolean(product.available),
     createdAt: clampStr(product.createdAt || new Date().toISOString(), 64),
   };
+  if (cleanPriceOptions.length > 0) {
+    payload.priceOptions = cleanPriceOptions;
+  }
+  if (cleanVariations.length > 0) {
+    payload.variations = cleanVariations;
+  }
   if (product.updatedAt) {
     payload.updatedAt = clampStr(product.updatedAt, 64);
   }
@@ -51,13 +104,29 @@ function buildProductPayload(product: Product): Record<string, unknown> {
   if (product.artworkId) {
     payload.artworkId = clampStr(product.artworkId, 40);
   }
-  return payload;
+  return stripUndefinedDeep(payload);
 }
 
 function buildOrderPayload(order: Order): Record<string, unknown> {
   const safeItems =
     Array.isArray(order.items) && order.items.length > 0
-      ? order.items.slice(0, 100)
+      ? order.items.slice(0, 100).map((it) => {
+          const entry: Record<string, unknown> = {
+            productId: sanitizeId(it.productId || 'item'),
+            name: ensureMinStr(it.name, 1, 180, 'Menu'),
+            category: it.category === 'Minuman' ? 'Minuman' : 'Makanan',
+            quantity: Math.max(1, Math.round(Number(it.quantity) || 1)),
+            price: Math.max(0, Math.min(100000000, Number(it.price) || 0)),
+            costPrice: Math.max(0, Math.min(100000000, Number(it.costPrice) || 0)),
+          };
+          if (it.priceOptionLabel) {
+            entry.priceOptionLabel = clampStr(it.priceOptionLabel, 60);
+          }
+          if (it.variation) {
+            entry.variation = clampStr(it.variation, 60);
+          }
+          return entry;
+        })
       : [
           {
             productId: 'item-1',
@@ -102,7 +171,7 @@ function buildOrderPayload(order: Order): Record<string, unknown> {
   if (order.customerUid) {
     payload.customerUid = clampStr(order.customerUid, 128);
   }
-  return payload;
+  return stripUndefinedDeep(payload);
 }
 
 function buildCustomerPayload(customer: CustomerAccount): Record<string, unknown> {
@@ -127,7 +196,7 @@ function buildCustomerPayload(customer: CustomerAccount): Record<string, unknown
   if (customer.avatarUrl) {
     payload.avatarUrl = clampStr(customer.avatarUrl, 150000);
   }
-  return payload;
+  return stripUndefinedDeep(payload);
 }
 
 function buildExpensePayload(expense: Expense): Record<string, unknown> {
@@ -147,7 +216,7 @@ function buildExpensePayload(expense: Expense): Record<string, unknown> {
   if (expense.notes) {
     payload.notes = clampStr(expense.notes, 300);
   }
-  return payload;
+  return stripUndefinedDeep(payload);
 }
 
 function buildRewardClaimPayload(claim: RewardClaim): Record<string, unknown> {
@@ -168,12 +237,12 @@ function buildRewardClaimPayload(claim: RewardClaim): Record<string, unknown> {
   if (claim.customerUid) {
     payload.customerUid = clampStr(claim.customerUid, 128);
   }
-  return payload;
+  return stripUndefinedDeep(payload);
 }
 
 function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> {
   const payload: Record<string, unknown> = {
-    storeName: clampStr(settings.storeName.trim() || 'Kedai Jajanan Kayyisa', 100),
+    storeName: clampStr(String(settings.storeName || '').trim() || 'Kedai Jajanan Kayyisa', 100),
     tagline: clampStr(settings.tagline, 200),
     address: clampStr(settings.address, 250),
     whatsappNumber: clampStr(settings.whatsappNumber, 20),
@@ -185,12 +254,34 @@ function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> 
     payload.updatedAt = clampStr(settings.updatedAt, 64);
   }
   if (settings.rewardSettings) {
-    payload.rewardSettings = settings.rewardSettings;
+    payload.rewardSettings = stripUndefinedDeep(settings.rewardSettings);
   }
   if (settings.spreadsheetConfig) {
-    payload.spreadsheetConfig = settings.spreadsheetConfig;
+    payload.spreadsheetConfig = stripUndefinedDeep(settings.spreadsheetConfig);
   }
-  return payload;
+  if (Array.isArray(settings.announcements)) {
+    payload.announcements = settings.announcements.slice(0, 20).map((ann, idx) => {
+      const cat =
+        ann.category === 'Kebijakan Baru' ||
+        ann.category === 'Promo & Jadwal' ||
+        ann.category === 'Penting'
+          ? ann.category
+          : 'Informasi';
+      const item: Record<string, unknown> = {
+        id: sanitizeId(ann.id || `ann-${idx + 1}`),
+        title: clampStr(String(ann.title || '').trim(), 120),
+        message: clampStr(String(ann.message || '').trim(), 1000),
+        category: cat,
+        enabled: Boolean(ann.enabled),
+        createdAt: clampStr(ann.createdAt || new Date().toISOString(), 64),
+      };
+      if (ann.updatedAt) {
+        item.updatedAt = clampStr(ann.updatedAt, 64);
+      }
+      return item;
+    });
+  }
+  return stripUndefinedDeep(payload);
 }
 
 export async function saveTombstoneToCloud(entityId: string): Promise<void> {

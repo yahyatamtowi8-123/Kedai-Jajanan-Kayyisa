@@ -52,6 +52,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   waClosingTemplate: 'Terima kasih banyak! Mohon konfirmasi total dan estimasi siapnya ya.',
   rewardSettings: DEFAULT_REWARD_SETTINGS,
   spreadsheetConfig: DEFAULT_SPREADSHEET_CONFIG,
+  announcements: [],
 };
 
 export const DEFAULT_ADMIN_CREDENTIALS: AdminCredentials = {

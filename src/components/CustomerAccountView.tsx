@@ -3,8 +3,11 @@ import {
   ArrowLeft,
   AtSign,
   Award,
+  BookOpen,
   Camera,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Gift,
   LogOut,
   Maximize2,
@@ -34,6 +37,7 @@ import {
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber } from '../utils/format';
 import { compressImageFileToDataUrl } from '../utils/image';
 import { BrandLogo } from './BrandLogo';
+import { OrderTutorialContent } from './OrderTutorialContent';
 
 interface CustomerAccountViewProps {
   customer: CustomerAccount;
@@ -73,6 +77,7 @@ export function CustomerAccountView({
   const [avatarUrl, setAvatarUrl] = useState(customer.avatarUrl || '');
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [savedMsg, setSavedMsg] = useState('');
+  const [showTutorial, setShowTutorial] = useState(false);
 
   const myOrders = useMemo(() => {
     const cleanCustPhone = normalizeWhatsAppNumber(customer.phone);
@@ -342,6 +347,42 @@ export function CustomerAccountView({
             </span>
           </section>
         ) : null}
+
+        {/* Bilah Tutorial Melakukan Pemesanan (Hanya tombol; tampil isinya bila diklik) */}
+        <section className="rounded-2xl border border-pink-200 bg-white/95 shadow-xs overflow-hidden">
+          <button
+            type="button"
+            onClick={() => setShowTutorial((prev) => !prev)}
+            aria-expanded={showTutorial}
+            aria-controls="customer-order-tutorial-panel"
+            className="w-full px-4 sm:px-5 py-3.5 flex items-center justify-between gap-3 text-left hover:bg-[#FDF2F8]/70 transition-colors"
+          >
+            <span className="inline-flex items-center gap-2.5 text-sm font-display font-bold text-[#231521]">
+              <span className="w-8 h-8 rounded-xl bg-gradient-to-br from-[#FF1493] to-[#EC4899] text-white flex items-center justify-center shrink-0">
+                <BookOpen className="w-4 h-4" />
+              </span>
+              <span>Tutorial Melakukan Pemesanan</span>
+            </span>
+            {showTutorial ? (
+              <ChevronUp className="w-4 h-4 text-pink-700 shrink-0" />
+            ) : (
+              <ChevronDown className="w-4 h-4 text-pink-700 shrink-0" />
+            )}
+          </button>
+
+          {showTutorial && (
+            <div
+              id="customer-order-tutorial-panel"
+              className="px-4 sm:px-5 pb-4 pt-3 border-t border-pink-100 bg-[#FDF2F8]/40"
+            >
+              <OrderTutorialContent
+                compact
+                onStartOrder={onBackToStorefront}
+                startOrderLabel="Pesan Sekarang di Etalase"
+              />
+            </div>
+          )}
+        </section>
 
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
           {/* Pengaturan Data & Foto Profil Pelanggan */}

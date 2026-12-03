@@ -16,6 +16,7 @@ import type {
   PeriodFilter,
   Product,
   ProductCategory,
+  ProductPriceOption,
   StoreSettings,
 } from '../../types';
 import {
@@ -24,6 +25,9 @@ import {
   filterByPeriod,
   generateEntityId,
   generateFinancialCsv,
+  getProductPriceOptions,
+  getProductPriceSummary,
+  getProductVariations,
   type BulkProductRowInput,
 } from '../../utils/business';
 import { formatRupiah, formatShortDate, toLocalDateKey } from '../../utils/format';
@@ -43,13 +47,20 @@ interface FinanceTabProps {
   onDeleteExpense: (expenseId: string) => void;
 }
 
+interface ProductPriceDraft {
+  id: string;
+  label: string;
+  costPrice: string;
+  price: string;
+}
+
 interface ProductFormState {
   id?: string;
   name: string;
   category: ProductCategory;
   description: string;
-  costPrice: string;
-  price: string;
+  priceOptions: ProductPriceDraft[];
+  variations: string[];
   available: boolean;
   imageUrl: string;
 }
@@ -58,15 +69,26 @@ interface BulkDraftRow extends BulkProductRowInput {
   key: string;
 }
 
-const EMPTY_PRODUCT_FORM: ProductFormState = {
-  name: '',
-  category: 'Makanan',
-  description: '',
-  costPrice: '',
-  price: '',
-  available: true,
-  imageUrl: '',
-};
+function createPriceDraft(index: number, seed?: Partial<ProductPriceDraft>): ProductPriceDraft {
+  return {
+    id: seed?.id || `opt-${Date.now().toString(36)}-${index + 1}`,
+    label: seed?.label ?? (index === 0 ? 'Reguler' : ''),
+    costPrice: seed?.costPrice ?? '',
+    price: seed?.price ?? '',
+  };
+}
+
+function createEmptyProductForm(): ProductFormState {
+  return {
+    name: '',
+    category: 'Makanan',
+    description: '',
+    priceOptions: [createPriceDraft(0, { id: 'opt-1', label: 'Reguler' })],
+    variations: [],
+    available: true,
+    imageUrl: '',
+  };
+}
 
 function createEmptyBulkRow(): BulkDraftRow {
   return {
@@ -108,7 +130,10 @@ export function FinanceTab({
   // State Manajemen Produk & HPP
   const [productSearch, setProductSearch] = useState('');
   const [isProductModalOpen, setIsProductModalOpen] = useState(false);
-  const [productForm, setProductForm] = useState<ProductFormState>(EMPTY_PRODUCT_FORM);
+  const [productForm, setProductForm] = useState<ProductFormState>(() =>
+    createEmptyProductForm()
+  );
+  const [variationDraft, setVariationDraft] = useState('');
   const [productError, setProductError] = useState('');
   const [confirmDeleteProdId, setConfirmDeleteProdId] = useState<string | null>(null);
 
@@ -208,24 +233,106 @@ export function FinanceTab({
   };
 
   const openNewProductModal = () => {
-    setProductForm(EMPTY_PRODUCT_FORM);
+    setProductForm(createEmptyProductForm());
+    setVariationDraft('');
     setProductError('');
     setIsProductModalOpen(true);
   };
 
   const openEditProductModal = (product: Product) => {
+    const opts = getProductPriceOptions(product);
+    const vars = getProductVariations(product);
     setProductForm({
       id: product.id,
       name: product.name,
       category: product.category,
       description: product.description,
-      costPrice: String(product.costPrice),
-      price: String(product.price),
+      priceOptions: opts.map((opt, idx) =>
+        createPriceDraft(idx, {
+          id: opt.id,
+          label: opt.label,
+          costPrice: String(opt.costPrice),
+          price: String(opt.price),
+        })
+      ),
+      variations: vars,
       available: product.available,
       imageUrl: product.imageUrl || '',
     });
+    setVariationDraft('');
     setProductError('');
     setIsProductModalOpen(true);
+  };
+
+  const handleAddPriceOptionRow = () => {
+    setProductForm((prev) => {
+      if (prev.priceOptions.length >= 20) return prev;
+      const nextIdx = prev.priceOptions.length;
+      const defaultLabels = ['Reguler', 'Jumbo', 'Paket Hemat', 'Spesial'];
+      return {
+        ...prev,
+        priceOptions: [
+          ...prev.priceOptions,
+          createPriceDraft(nextIdx, {
+            id: `opt-${Date.now().toString(36)}-${nextIdx + 1}`,
+            label: defaultLabels[nextIdx] || `Pilihan ${nextIdx + 1}`,
+          }),
+        ],
+      };
+    });
+  };
+
+  const handleUpdatePriceOptionRow = (
+    rowId: string,
+    field: 'label' | 'costPrice' | 'price',
+    value: string
+  ) => {
+    setProductForm((prev) => ({
+      ...prev,
+      priceOptions: prev.priceOptions.map((row) =>
+        row.id === rowId ? { ...row, [field]: value } : row
+      ),
+    }));
+  };
+
+  const handleRemovePriceOptionRow = (rowId: string) => {
+    setProductForm((prev) => {
+      if (prev.priceOptions.length <= 1) return prev;
+      return {
+        ...prev,
+        priceOptions: prev.priceOptions.filter((row) => row.id !== rowId),
+      };
+    });
+  };
+
+  const handleAddVariation = () => {
+    const rawParts = variationDraft
+      .split(/[,;]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    if (rawParts.length === 0) return;
+
+    setProductForm((prev) => {
+      const seen = new Set(prev.variations.map((v) => v.toLowerCase()));
+      const next = [...prev.variations];
+      for (const part of rawParts) {
+        if (next.length >= 30) break;
+        const clean = part.slice(0, 60);
+        if (!seen.has(clean.toLowerCase())) {
+          seen.add(clean.toLowerCase());
+          next.push(clean);
+        }
+      }
+      return { ...prev, variations: next };
+    });
+    setVariationDraft('');
+  };
+
+  const handleRemoveVariation = (index: number) => {
+    setProductForm((prev) => ({
+      ...prev,
+      variations: prev.variations.filter((_, i) => i !== index),
+    }));
   };
 
   const handleProductImageUpload = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -241,18 +348,53 @@ export function FinanceTab({
 
   const handleSaveProductSubmit = (e: FormEvent) => {
     e.preventDefault();
-    const cost = Number(productForm.costPrice);
-    const sell = Number(productForm.price);
-
     if (!productForm.name.trim()) {
       setProductError('Nama produk wajib diisi.');
       return;
     }
-    if (!Number.isFinite(cost) || cost < 0 || !Number.isFinite(sell) || sell <= 0) {
-      setProductError('Harga modal dan harga jual harus angka yang valid.');
+    if (productForm.priceOptions.length === 0) {
+      setProductError('Minimal harus ada 1 daftar HPP & harga jual.');
       return;
     }
 
+    const normalizedOptions: ProductPriceOption[] = [];
+    for (let i = 0; i < productForm.priceOptions.length; i += 1) {
+      const row = productForm.priceOptions[i];
+      const cost = row.costPrice.trim() === '' ? 0 : Number(row.costPrice);
+      const sell = Number(row.price);
+      const label = row.label.trim() || `Harga ${i + 1}`;
+
+      if (!Number.isFinite(cost) || cost < 0 || !Number.isFinite(sell) || sell <= 0) {
+        setProductError(
+          `Baris harga "${label}" harus memiliki HPP >= 0 dan Harga Jual lebih dari 0.`
+        );
+        return;
+      }
+
+      normalizedOptions.push({
+        id: row.id || `opt-${i + 1}`,
+        label: label.slice(0, 60),
+        costPrice: Math.round(cost),
+        price: Math.round(sell),
+      });
+    }
+
+    // Jika ada ketikan variasi yang belum sempat diklik Tambah, ikutkan otomatis
+    const pendingVars = variationDraft
+      .split(/[,;]/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    const seenVars = new Set<string>();
+    const normalizedVariations: string[] = [];
+    for (const raw of [...productForm.variations, ...pendingVars]) {
+      const clean = raw.trim().slice(0, 60);
+      if (!clean || seenVars.has(clean.toLowerCase())) continue;
+      seenVars.add(clean.toLowerCase());
+      normalizedVariations.push(clean);
+      if (normalizedVariations.length >= 30) break;
+    }
+
+    const primaryOption = normalizedOptions[0];
     const existing = productForm.id
       ? products.find((p) => p.id === productForm.id)
       : undefined;
@@ -264,8 +406,10 @@ export function FinanceTab({
       description:
         productForm.description.trim() ||
         'Jajanan spesial Kedai Jajanan Kayyisa yang dibuat segar setiap hari.',
-      costPrice: Math.round(cost),
-      price: Math.round(sell),
+      costPrice: primaryOption.costPrice,
+      price: primaryOption.price,
+      priceOptions: normalizedOptions,
+      ...(normalizedVariations.length > 0 ? { variations: normalizedVariations } : {}),
       available: productForm.available,
       imageUrl: productForm.imageUrl.trim() || undefined,
       artworkId: productForm.imageUrl.trim()
@@ -273,6 +417,7 @@ export function FinanceTab({
         : existing?.artworkId || 'default_snack',
       createdAt: existing?.createdAt || new Date().toISOString(),
     });
+    setVariationDraft('');
     setIsProductModalOpen(false);
   };
 
@@ -694,7 +839,10 @@ export function FinanceTab({
                 </thead>
                 <tbody className="divide-y divide-pink-100 text-sm">
                   {filteredProducts.map((product) => {
-                    const unitProfit = product.price - product.costPrice;
+                    const options = getProductPriceOptions(product);
+                    const variations = getProductVariations(product);
+                    const priceSummary = getProductPriceSummary(product);
+                    const unitProfit = options[0].price - options[0].costPrice;
                     return (
                       <tr key={product.id} className="hover:bg-[#FDF2F8]/40 transition-colors">
                         <td className="py-3 px-4">
@@ -714,6 +862,11 @@ export function FinanceTab({
                               <p className="text-xs text-slate-500 truncate">
                                 {product.description}
                               </p>
+                              {variations.length > 0 && (
+                                <p className="text-[11px] font-medium text-pink-700 truncate mt-0.5">
+                                  Variasi: {variations.join(', ')}
+                                </p>
+                              )}
                             </div>
                           </div>
                         </td>
@@ -721,13 +874,28 @@ export function FinanceTab({
                           {product.category}
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-xs tabular-nums text-slate-600">
-                          {formatRupiah(product.costPrice)}
+                          {priceSummary.hasMultiplePrices && priceSummary.minCost !== priceSummary.maxCost
+                            ? `${formatRupiah(priceSummary.minCost)} – ${formatRupiah(priceSummary.maxCost)}`
+                            : formatRupiah(options[0].costPrice)}
                         </td>
                         <td className="py-3 px-4 text-right font-mono font-bold tabular-nums text-[#231521]">
-                          {formatRupiah(product.price)}
+                          {priceSummary.hasMultiplePrices && priceSummary.minPrice !== priceSummary.maxPrice
+                            ? `${formatRupiah(priceSummary.minPrice)} – ${formatRupiah(priceSummary.maxPrice)}`
+                            : formatRupiah(options[0].price)}
+                          {priceSummary.hasMultiplePrices && (
+                            <span className="block text-[11px] font-sans font-normal text-pink-700">
+                              {options.length} pilihan harga
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4 text-right font-mono text-xs font-semibold tabular-nums text-emerald-700">
-                          {formatRupiah(unitProfit)}
+                          {priceSummary.hasMultiplePrices
+                            ? `${formatRupiah(
+                                Math.min(...options.map((o) => o.price - o.costPrice))
+                              )} – ${formatRupiah(
+                                Math.max(...options.map((o) => o.price - o.costPrice))
+                              )}`
+                            : formatRupiah(unitProfit)}
                         </td>
                         <td className="py-3 px-4">
                           <button
@@ -795,7 +963,7 @@ export function FinanceTab({
           aria-modal="true"
           aria-labelledby="product-modal-title"
         >
-          <div className="w-full max-w-lg rounded-2xl bg-white border border-pink-100 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
+          <div className="w-full max-w-2xl rounded-2xl bg-white border border-pink-100 shadow-2xl overflow-hidden max-h-[90vh] flex flex-col">
             <div className="flex items-center justify-between px-6 py-4 border-b border-pink-100 bg-[#FDF2F8]">
               <h3 id="product-modal-title" className="font-display text-base font-bold text-[#231521]">
                 {productForm.id ? 'Edit Produk & HPP' : 'Tambah Produk Baru'}
@@ -877,37 +1045,186 @@ export function FinanceTab({
                 </div>
               </div>
 
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label htmlFor="prod-cost" className="block text-xs font-medium text-slate-700 mb-1">
-                    Harga Modal / HPP (Rp)
-                  </label>
-                  <input
-                    id="prod-cost"
-                    type="number"
-                    min={0}
-                    required
-                    value={productForm.costPrice}
-                    onChange={(e) => setProductForm({ ...productForm, costPrice: e.target.value })}
-                    placeholder="8000"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm font-mono"
-                  />
+              {/* Pengaturan Multi HPP & Harga Jual */}
+              <div className="rounded-2xl border border-pink-200 bg-[#FDF2F8]/55 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <p className="text-xs font-bold text-[#231521]">
+                      Daftar Harga Jual &amp; HPP (Bisa Lebih dari 1)
+                    </p>
+                    <p className="text-[11px] text-slate-500">
+                      Tambahkan paket ukuran/porsi (misal: Reguler, Jumbo, Box) agar pelanggan bebas memilih harga.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleAddPriceOptionRow}
+                    disabled={productForm.priceOptions.length >= 20}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-white border border-pink-300 text-xs font-semibold text-pink-700 hover:bg-pink-50 disabled:opacity-50"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Harga &amp; HPP</span>
+                  </button>
                 </div>
-                <div>
-                  <label htmlFor="prod-price" className="block text-xs font-medium text-slate-700 mb-1">
-                    Harga Jual (Rp)
-                  </label>
-                  <input
-                    id="prod-price"
-                    type="number"
-                    min={100}
-                    required
-                    value={productForm.price}
-                    onChange={(e) => setProductForm({ ...productForm, price: e.target.value })}
-                    placeholder="15000"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm font-mono"
-                  />
+
+                <div className="space-y-2">
+                  {productForm.priceOptions.map((opt, idx) => {
+                    const rowCost = Number(opt.costPrice || 0);
+                    const rowPrice = Number(opt.price || 0);
+                    const rowProfit =
+                      Number.isFinite(rowPrice) && Number.isFinite(rowCost) && rowPrice > 0
+                        ? rowPrice - rowCost
+                        : null;
+                    return (
+                      <div
+                        key={opt.id}
+                        className="rounded-xl border border-pink-100 bg-white p-2.5 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end"
+                      >
+                        <div className="sm:col-span-4">
+                          <label
+                            htmlFor={`prod-opt-label-${idx}`}
+                            className="block text-[11px] font-medium text-slate-600 mb-1"
+                          >
+                            Label Harga #{idx + 1}
+                          </label>
+                          <input
+                            id={`prod-opt-label-${idx}`}
+                            type="text"
+                            required
+                            maxLength={60}
+                            value={opt.label}
+                            onChange={(e) =>
+                              handleUpdatePriceOptionRow(opt.id, 'label', e.target.value)
+                            }
+                            placeholder="Reguler / Jumbo"
+                            className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs font-medium"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label
+                            htmlFor={`prod-opt-cost-${idx}`}
+                            className="block text-[11px] font-medium text-slate-600 mb-1"
+                          >
+                            HPP (Rp)
+                          </label>
+                          <input
+                            id={`prod-opt-cost-${idx}`}
+                            type="number"
+                            min={0}
+                            required
+                            value={opt.costPrice}
+                            onChange={(e) =>
+                              handleUpdatePriceOptionRow(opt.id, 'costPrice', e.target.value)
+                            }
+                            placeholder="8000"
+                            className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs font-mono"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-4">
+                          <label
+                            htmlFor={`prod-opt-price-${idx}`}
+                            className="block text-[11px] font-medium text-slate-600 mb-1"
+                          >
+                            Harga Jual (Rp)
+                            {rowProfit !== null && (
+                              <span className="ml-1.5 text-[10px] font-semibold text-emerald-700">
+                                (Laba {formatRupiah(rowProfit)})
+                              </span>
+                            )}
+                          </label>
+                          <input
+                            id={`prod-opt-price-${idx}`}
+                            type="number"
+                            min={100}
+                            required
+                            value={opt.price}
+                            onChange={(e) =>
+                              handleUpdatePriceOptionRow(opt.id, 'price', e.target.value)
+                            }
+                            placeholder="15000"
+                            className="w-full px-3 py-2 rounded-xl border border-pink-200 text-xs font-mono"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-1 flex justify-end">
+                          {productForm.priceOptions.length > 1 && (
+                            <button
+                              type="button"
+                              onClick={() => handleRemovePriceOptionRow(opt.id)}
+                              aria-label={`Hapus opsi harga ${opt.label || idx + 1}`}
+                              className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-400 hover:text-rose-600 hover:bg-rose-50"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
+              </div>
+
+              {/* Bilah Variasi Menu untuk Produk yang Sama */}
+              <div className="rounded-2xl border border-pink-200 bg-[#FFFBFD] p-3.5 space-y-2.5">
+                <div>
+                  <label
+                    htmlFor="prod-variation-input"
+                    className="block text-xs font-bold text-[#231521]"
+                  >
+                    Variasi Menu (Opsional)
+                  </label>
+                  <p className="text-[11px] text-slate-500">
+                    Tambahkan varian rasa, topping, atau level (misal: Original, Pedas, Keju) agar tidak perlu input produk berulang.
+                  </p>
+                </div>
+
+                <div className="flex gap-2">
+                  <input
+                    id="prod-variation-input"
+                    type="text"
+                    value={variationDraft}
+                    onChange={(e) => setVariationDraft(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        handleAddVariation();
+                      }
+                    }}
+                    placeholder="Ketik variasi lalu Tambah (atau pisahkan koma: Original, Pedas, Keju)"
+                    className="flex-1 min-w-0 px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                  />
+                  <button
+                    type="button"
+                    onClick={handleAddVariation}
+                    className="inline-flex items-center gap-1 px-3 py-2 rounded-xl bg-white border border-pink-200 text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Tambah Variasi</span>
+                  </button>
+                </div>
+
+                {productForm.variations.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {productForm.variations.map((v, vIdx) => (
+                      <span
+                        key={`${v}-${vIdx}`}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-[#FDF2F8] border border-pink-200 text-xs font-medium text-pink-800"
+                      >
+                        <span>{v}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveVariation(vIdx)}
+                          aria-label={`Hapus variasi ${v}`}
+                          className="text-pink-500 hover:text-rose-600"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
 
               <div>

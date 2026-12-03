@@ -1,5 +1,5 @@
 import { useMemo, useState, type FormEvent } from 'react';
-import { Minus, Plus, Receipt, Search, Trash2 } from 'lucide-react';
+import { Minus, Plus, Receipt, Search, Trash2, X } from 'lucide-react';
 import type {
   CartItem,
   CustomerAccount,
@@ -9,12 +9,18 @@ import type {
   PaymentMethod,
   Product,
   ProductCategory,
+  ProductPriceOption,
   StoreSettings,
 } from '../../types';
 import {
   calculateCartTotals,
   generateEntityId,
   generateOrderNumber,
+  getCartItemKey,
+  getProductPriceOptions,
+  getProductPriceSummary,
+  getProductVariations,
+  resolveCartItemUnitPrice,
   toOrderItems,
   validatePosOrderInput,
 } from '../../utils/business';
@@ -51,6 +57,9 @@ export function PosTab({
   const [notes, setNotes] = useState('');
   const [createdOrder, setCreatedOrder] = useState<Order | null>(null);
   const [formError, setFormError] = useState('');
+  const [pickerProduct, setPickerProduct] = useState<Product | null>(null);
+  const [pickerPriceOptionId, setPickerPriceOptionId] = useState<string>('');
+  const [pickerVariation, setPickerVariation] = useState<string>('');
 
   const filteredProducts = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -66,23 +75,78 @@ export function PosTab({
     [cart]
   );
 
-  const addProduct = (product: Product) => {
-    if (!product.available) return;
+  const commitProductToPosCart = (
+    product: Product,
+    chosenOption: ProductPriceOption,
+    chosenVariation?: string
+  ) => {
+    const cartKey = getCartItemKey(product.id, chosenOption.id, chosenVariation);
     setCart((prev) => {
-      const idx = prev.findIndex((i) => i.product.id === product.id);
-      if (idx === -1) return [...prev, { product, quantity: 1 }];
+      const idx = prev.findIndex(
+        (i) =>
+          (i.cartKey ||
+            getCartItemKey(
+              i.product.id,
+              i.selectedPriceOption?.id,
+              i.selectedVariation
+            )) === cartKey
+      );
+      if (idx === -1) {
+        return [
+          ...prev,
+          {
+            cartKey,
+            product,
+            quantity: 1,
+            selectedPriceOption: chosenOption,
+            selectedVariation: chosenVariation,
+          },
+        ];
+      }
       const next = [...prev];
       next[idx] = { ...next[idx], quantity: next[idx].quantity + 1 };
       return next;
     });
   };
 
-  const updateQty = (productId: string, nextQty: number) => {
+  const addProduct = (product: Product) => {
+    if (!product.available) return;
+    const options = getProductPriceOptions(product);
+    const variations = getProductVariations(product);
+
+    if (options.length > 1 || variations.length > 0) {
+      setPickerProduct(product);
+      setPickerPriceOptionId(options[0].id);
+      setPickerVariation(variations[0] || '');
+      return;
+    }
+
+    commitProductToPosCart(product, options[0], undefined);
+  };
+
+  const updateQty = (cartKey: string, nextQty: number) => {
     setCart((prev) => {
-      if (nextQty <= 0) return prev.filter((i) => i.product.id !== productId);
-      return prev.map((i) =>
-        i.product.id === productId ? { ...i, quantity: nextQty } : i
-      );
+      if (nextQty <= 0) {
+        return prev.filter(
+          (i) =>
+            (i.cartKey ||
+              getCartItemKey(
+                i.product.id,
+                i.selectedPriceOption?.id,
+                i.selectedVariation
+              )) !== cartKey
+        );
+      }
+      return prev.map((i) => {
+        const key =
+          i.cartKey ||
+          getCartItemKey(
+            i.product.id,
+            i.selectedPriceOption?.id,
+            i.selectedVariation
+          );
+        return key === cartKey ? { ...i, quantity: nextQty } : i;
+      });
     });
   };
 
@@ -197,42 +261,58 @@ export function PosTab({
                 : 'Menu tidak ditemukan untuk filter pencarian ini.'}
             </div>
           ) : (
-            filteredProducts.map((product) => (
-              <button
-                key={product.id}
-                type="button"
-                disabled={!product.available}
-                onClick={() => addProduct(product)}
-                className={`text-left rounded-2xl border p-3 flex items-center gap-3 transition-all ${
-                  product.available
-                    ? 'border-pink-100 bg-white hover:border-pink-300 hover:shadow-xs'
-                    : 'border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed'
-                }`}
-              >
-                <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0">
-                  <ProductArtwork
-                    imageUrl={product.imageUrl}
-                    artworkId={product.artworkId}
-                    name={product.name}
-                    category={product.category}
-                  />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold text-[#231521] truncate">{product.name}</p>
-                  <p className="text-xs text-slate-500">
-                    {product.category} · {product.available ? 'Tersedia' : 'Habis'}
-                  </p>
-                  <p className="font-mono text-sm font-bold text-pink-700 tabular-nums mt-1">
-                    {formatRupiah(product.price)}
-                  </p>
-                </div>
-                {product.available && (
-                  <span className="w-8 h-8 rounded-xl bg-[#FDF2F8] text-pink-700 flex items-center justify-center shrink-0">
-                    <Plus className="w-4 h-4" />
-                  </span>
-                )}
-              </button>
-            ))
+            filteredProducts.map((product) => {
+              const summary = getProductPriceSummary(product);
+              const variations = getProductVariations(product);
+              return (
+                <button
+                  key={product.id}
+                  type="button"
+                  disabled={!product.available}
+                  onClick={() => addProduct(product)}
+                  className={`text-left rounded-2xl border p-3 flex items-center gap-3 transition-all ${
+                    product.available
+                      ? 'border-pink-100 bg-white hover:border-pink-300 hover:shadow-xs'
+                      : 'border-slate-200 bg-slate-50 opacity-60 cursor-not-allowed'
+                  }`}
+                >
+                  <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0">
+                    <ProductArtwork
+                      imageUrl={product.imageUrl}
+                      artworkId={product.artworkId}
+                      name={product.name}
+                      category={product.category}
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-bold text-[#231521] truncate">{product.name}</p>
+                    <p className="text-xs text-slate-500">
+                      {product.category} · {product.available ? 'Tersedia' : 'Habis'}
+                    </p>
+                    <p className="font-mono text-sm font-bold text-pink-700 tabular-nums mt-1">
+                      {summary.hasMultiplePrices && summary.minPrice !== summary.maxPrice
+                        ? `${formatRupiah(summary.minPrice)} – ${formatRupiah(summary.maxPrice)}`
+                        : formatRupiah(summary.minPrice)}
+                    </p>
+                    {(summary.hasMultiplePrices || variations.length > 0) && (
+                      <p className="text-[10px] font-semibold text-pink-600 truncate">
+                        {[
+                          variations.length > 0 ? `${variations.length} variasi` : '',
+                          summary.hasMultiplePrices ? 'Pilih harga' : '',
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
+                    )}
+                  </div>
+                  {product.available && (
+                    <span className="w-8 h-8 rounded-xl bg-[#FDF2F8] text-pink-700 flex items-center justify-center shrink-0">
+                      <Plus className="w-4 h-4" />
+                    </span>
+                  )}
+                </button>
+              );
+            })
           )}
         </div>
       </section>
@@ -254,47 +334,71 @@ export function PosTab({
           </p>
         ) : (
           <ul className="divide-y divide-pink-100 max-h-56 overflow-y-auto">
-            {cart.map((item) => (
-              <li key={item.product.id} className="py-2.5 flex items-center justify-between gap-2">
-                <div className="min-w-0 flex-1">
-                  <p className="text-xs font-semibold text-slate-900 truncate">
-                    {item.product.name}
-                  </p>
-                  <p className="text-[11px] text-slate-500 font-mono tabular-nums">
-                    {formatRupiah(item.product.price * item.quantity)}
-                  </p>
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    onClick={() => updateQty(item.product.id, item.quantity - 1)}
-                    aria-label={`Kurangi ${item.product.name}`}
-                    className="w-7 h-7 rounded-lg border border-pink-200 flex items-center justify-center text-pink-700 hover:bg-pink-50"
-                  >
-                    <Minus className="w-3 h-3" />
-                  </button>
-                  <span className="w-6 text-center text-xs font-mono font-bold tabular-nums">
-                    {item.quantity}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => updateQty(item.product.id, item.quantity + 1)}
-                    aria-label={`Tambah ${item.product.name}`}
-                    className="w-7 h-7 rounded-lg border border-pink-200 flex items-center justify-center text-pink-700 hover:bg-pink-50"
-                  >
-                    <Plus className="w-3 h-3" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => updateQty(item.product.id, 0)}
-                    aria-label={`Hapus ${item.product.name}`}
-                    className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
-                </div>
-              </li>
-            ))}
+            {cart.map((item) => {
+              const itemKey =
+                item.cartKey ||
+                getCartItemKey(
+                  item.product.id,
+                  item.selectedPriceOption?.id,
+                  item.selectedVariation
+                );
+              const unitPrice = resolveCartItemUnitPrice(item);
+              const hasMultiPrice = getProductPriceOptions(item.product).length > 1;
+              const optLabel =
+                item.selectedPriceOption?.label &&
+                (hasMultiPrice ||
+                  item.selectedPriceOption.label.toLowerCase() !== 'standar')
+                  ? item.selectedPriceOption.label
+                  : '';
+              const detailTags = [item.selectedVariation, optLabel].filter(Boolean);
+
+              return (
+                <li key={itemKey} className="py-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-slate-900 truncate">
+                      {item.product.name}
+                    </p>
+                    {detailTags.length > 0 && (
+                      <p className="text-[10px] font-medium text-pink-700 truncate">
+                        {detailTags.join(' · ')}
+                      </p>
+                    )}
+                    <p className="text-[11px] text-slate-500 font-mono tabular-nums">
+                      {formatRupiah(unitPrice * item.quantity)}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => updateQty(itemKey, item.quantity - 1)}
+                      aria-label={`Kurangi ${item.product.name}`}
+                      className="w-7 h-7 rounded-lg border border-pink-200 flex items-center justify-center text-pink-700 hover:bg-pink-50"
+                    >
+                      <Minus className="w-3 h-3" />
+                    </button>
+                    <span className="w-6 text-center text-xs font-mono font-bold tabular-nums">
+                      {item.quantity}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => updateQty(itemKey, item.quantity + 1)}
+                      aria-label={`Tambah ${item.product.name}`}
+                      className="w-7 h-7 rounded-lg border border-pink-200 flex items-center justify-center text-pink-700 hover:bg-pink-50"
+                    >
+                      <Plus className="w-3 h-3" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => updateQty(itemKey, 0)}
+                      aria-label={`Hapus ${item.product.name}`}
+                      className="w-7 h-7 rounded-lg flex items-center justify-center text-slate-400 hover:text-rose-600"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
 
@@ -460,6 +564,114 @@ export function PosTab({
           </button>
         </form>
       </section>
+
+      {pickerProduct && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pos-picker-title"
+        >
+          <div className="w-full max-w-md rounded-2xl bg-white border border-pink-100 shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-5 py-3.5 border-b border-pink-100 bg-[#FDF2F8]">
+              <div>
+                <h3 id="pos-picker-title" className="font-display text-sm font-bold text-[#231521]">
+                  {pickerProduct.name}
+                </h3>
+                <p className="text-[11px] text-pink-700">Pilih variasi &amp; harga jual kasir</p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPickerProduct(null)}
+                aria-label="Tutup pemilih varian kasir"
+                className="w-8 h-8 rounded-xl flex items-center justify-center text-slate-500 hover:bg-pink-100"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-4">
+              {getProductVariations(pickerProduct).length > 0 && (
+                <div className="space-y-1.5">
+                  <p className="text-xs font-semibold text-slate-700">Variasi Menu</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {getProductVariations(pickerProduct).map((v) => {
+                      const active = pickerVariation === v;
+                      return (
+                        <button
+                          key={v}
+                          type="button"
+                          onClick={() => setPickerVariation(v)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
+                            active
+                              ? 'bg-[#FDF2F8] border-pink-500 text-pink-700'
+                              : 'bg-white border-pink-200 text-slate-700 hover:bg-pink-50'
+                          }`}
+                        >
+                          {v}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold text-slate-700">Pilih Harga</p>
+                <div className="space-y-1.5">
+                  {getProductPriceOptions(pickerProduct).map((opt) => {
+                    const active = pickerPriceOptionId === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => setPickerPriceOptionId(opt.id)}
+                        className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl border text-xs font-semibold transition-colors ${
+                          active
+                            ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] border-transparent text-white'
+                            : 'bg-white border-pink-200 text-slate-800 hover:bg-[#FDF2F8]'
+                        }`}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="font-mono font-bold tabular-nums">
+                          {formatRupiah(opt.price)}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-pink-100">
+                <button
+                  type="button"
+                  onClick={() => setPickerProduct(null)}
+                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-600 hover:bg-slate-100"
+                >
+                  Batal
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const options = getProductPriceOptions(pickerProduct);
+                    const chosenOption =
+                      options.find((o) => o.id === pickerPriceOptionId) || options[0];
+                    commitProductToPosCart(
+                      pickerProduct,
+                      chosenOption,
+                      pickerVariation || undefined
+                    );
+                    setPickerProduct(null);
+                  }}
+                  className="px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105"
+                >
+                  Tambah ke Kasir
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       <ReceiptModal
         order={createdOrder}

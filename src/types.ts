@@ -21,13 +21,22 @@ export type ArtworkId =
   | 'strawberry_fizz'
   | 'default_snack';
 
+export interface ProductPriceOption {
+  id: string;
+  label: string; // Contoh: Reguler, Jumbo, Porsi Kecil, Paket Hemat
+  costPrice: number; // Modal / HPP (Rp)
+  price: number; // Harga Jual (Rp)
+}
+
 export interface Product {
   id: string;
   name: string;
   category: ProductCategory;
   description: string;
-  price: number; // Harga Jual (Rp)
-  costPrice: number; // Harga Modal / HPP (Rp)
+  price: number; // Harga Jual utama / terendah (Rp)
+  costPrice: number; // Harga Modal / HPP utama (Rp)
+  priceOptions?: ProductPriceOption[];
+  variations?: string[];
   available: boolean;
   imageUrl?: string;
   artworkId?: ArtworkId;
@@ -36,8 +45,11 @@ export interface Product {
 }
 
 export interface CartItem {
+  cartKey?: string;
   product: Product;
   quantity: number;
+  selectedPriceOption?: ProductPriceOption;
+  selectedVariation?: string;
 }
 
 export interface OrderItem {
@@ -47,6 +59,8 @@ export interface OrderItem {
   quantity: number;
   price: number; // Harga Jual per item saat transaksi
   costPrice: number; // HPP per item saat transaksi
+  priceOptionLabel?: string;
+  variation?: string;
 }
 
 export interface Order {
@@ -130,6 +144,27 @@ export interface CustomerAccount {
   updatedAt?: string;
 }
 
+export type AnnouncementCategory =
+  | 'Informasi'
+  | 'Kebijakan Baru'
+  | 'Promo & Jadwal'
+  | 'Penting';
+
+export interface StoreAnnouncement {
+  id: string;
+  title: string;
+  message: string;
+  category: AnnouncementCategory;
+  enabled: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+export interface OrderGuideState {
+  firstSeenAt: string;
+  dismissedAt?: string;
+}
+
 export interface SpreadsheetSyncConfig {
   appsScriptUrl: string;
   spreadsheetUrl: string;
@@ -147,6 +182,7 @@ export interface StoreSettings {
   waClosingTemplate: string;
   rewardSettings?: RewardSettings;
   spreadsheetConfig?: SpreadsheetSyncConfig;
+  announcements?: StoreAnnouncement[];
   updatedAt?: string;
 }
 

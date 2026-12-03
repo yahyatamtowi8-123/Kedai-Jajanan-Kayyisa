@@ -23,20 +23,32 @@ import {
   canCustomerClaimWinnerReward,
   doesCustomerMatchWinner,
   filterByPeriod,
+  formatOrderItemDisplayName,
   generateEntityId,
   generateFinancialCsv,
   generateOrderNumber,
   generateRewardVoucherCode,
   generateUniqueUsername,
   getActiveAnnouncedMonthKey,
+  getActiveStorefrontAnnouncements,
+  getCartItemKey,
+  getNextMonotonicTimestamp,
+  getProductPriceOptions,
+  getProductPriceSummary,
+  getProductVariations,
   getRewardOptionsForWinner,
   getStorefrontRewardStatus,
   hasRewardChoicesForWinner,
+  hasStoreSettingsChanged,
   isEndOfMonthWindow,
   isValidAppsScriptUrl,
   mergeRecordsPermanently,
+  mergeStoreSettingsSafely,
   normalizeCustomerUsernames,
+  ORDER_GUIDE_TTL_MS,
+  resolveOrderGuideVisibility,
   syncRewardPrizesCount,
+  toOrderItems,
   validateBackupPayload,
   validateCheckoutForm,
   validateCustomerRegistration,
@@ -586,4 +598,208 @@ test('getRewardOptionsForWinner & hasRewardChoicesForWinner distinguish multi-ch
     'Tumbler Pink Kayyisa',
   ]);
 });
+
+test('multi-price HPP options and menu variations resolve prices, HPP, cart keys, and order items accurately', () => {
+  const multiProduct: Product = {
+    ...SAMPLE_PRODUCT,
+    id: 'p-multi',
+    name: 'Baso Aci Mercon',
+    price: 12000,
+    costPrice: 6000,
+    priceOptions: [
+      { id: 'reguler', label: 'Reguler', costPrice: 6000, price: 12000 },
+      { id: 'jumbo', label: 'Jumbo', costPrice: 10000, price: 20000 },
+    ],
+    variations: ['Original', 'Pedas Manis', 'pedas manis', 'Keju Lumer'],
+  };
+
+  const options = getProductPriceOptions(multiProduct);
+  assert.equal(options.length, 2);
+  const variations = getProductVariations(multiProduct);
+  assert.deepEqual(variations, ['Original', 'Pedas Manis', 'Keju Lumer']);
+
+  const summary = getProductPriceSummary(multiProduct);
+  assert.equal(summary.hasMultiplePrices, true);
+  assert.equal(summary.minPrice, 12000);
+  assert.equal(summary.maxPrice, 20000);
+  assert.equal(summary.minCost, 6000);
+  assert.equal(summary.maxCost, 10000);
+
+  const key1 = getCartItemKey(multiProduct.id, 'reguler', 'Original');
+  const key2 = getCartItemKey(multiProduct.id, 'jumbo', 'Keju Lumer');
+  assert.notEqual(key1, key2);
+
+  const totals = calculateCartTotals([
+    {
+      cartKey: key1,
+      product: multiProduct,
+      quantity: 2,
+      selectedPriceOption: options[0],
+      selectedVariation: 'Original',
+    },
+    {
+      cartKey: key2,
+      product: multiProduct,
+      quantity: 1,
+      selectedPriceOption: options[1],
+      selectedVariation: 'Keju Lumer',
+    },
+  ]);
+  assert.equal(totals.totalQty, 3);
+  assert.equal(totals.subtotal, 44000);
+  assert.equal(totals.totalHpp, 22000);
+
+  const orderItems = toOrderItems([
+    {
+      cartKey: key2,
+      product: multiProduct,
+      quantity: 1,
+      selectedPriceOption: options[1],
+      selectedVariation: 'Keju Lumer',
+    },
+  ]);
+  assert.equal(orderItems[0].price, 20000);
+  assert.equal(orderItems[0].costPrice, 10000);
+  assert.equal(orderItems[0].priceOptionLabel, 'Jumbo');
+  assert.equal(orderItems[0].variation, 'Keju Lumer');
+  assert.equal(
+    formatOrderItemDisplayName('Baso Aci Mercon', 'Jumbo', 'Keju Lumer', true),
+    'Baso Aci Mercon (Keju Lumer · Jumbo)'
+  );
+});
+
+test('mergeStoreSettingsSafely preserves recent local store identity edits against clock skew or background polls', () => {
+  const futureRemoteUpdatedAt = '2099-01-01T00:00:00.000Z';
+  const monotonic = getNextMonotonicTimestamp(futureRemoteUpdatedAt);
+  assert.ok(monotonic > futureRemoteUpdatedAt);
+
+  const localEdited = {
+    ...DEFAULT_STORE_SETTINGS,
+    storeName: 'Kedai Kayyisa Baru',
+    tagline: 'Paling Laris',
+    whatsappNumber: '6281234567899',
+    updatedAt: monotonic,
+  };
+
+  const staleRemote = {
+    ...DEFAULT_STORE_SETTINGS,
+    storeName: 'Kedai Lama',
+    updatedAt: futureRemoteUpdatedAt,
+  };
+
+  const merged = mergeStoreSettingsSafely(localEdited, staleRemote, {
+    rewardSettings: DEFAULT_REWARD_SETTINGS,
+    spreadsheetConfig: DEFAULT_STORE_SETTINGS.spreadsheetConfig!,
+  });
+  assert.equal(merged.storeName, 'Kedai Kayyisa Baru');
+  assert.equal(merged.whatsappNumber, '6281234567899');
+  assert.equal(hasStoreSettingsChanged(localEdited, merged), false);
+
+  // Even when remote updatedAt is slightly ahead during an active save window, forcePreferLocal wins
+  const forced = mergeStoreSettingsSafely(
+    { ...DEFAULT_STORE_SETTINGS, storeName: 'Nama Baru Paksa', updatedAt: '2026-11-01T00:00:00.000Z' },
+    staleRemote,
+    {
+      rewardSettings: DEFAULT_REWARD_SETTINGS,
+      spreadsheetConfig: DEFAULT_STORE_SETTINGS.spreadsheetConfig!,
+    },
+    { forcePreferLocal: true }
+  );
+  assert.equal(forced.storeName, 'Nama Baru Paksa');
+  assert.ok((forced.updatedAt || '') > futureRemoteUpdatedAt);
+});
+
+test('getActiveStorefrontAnnouncements and mergeStoreSettingsSafely handle announcements properly', () => {
+  const annActiveOld = {
+    id: 'ann-1',
+    title: 'Jam Buka Baru',
+    message: 'Buka setiap hari pukul 09.00 - 21.00 WIB.',
+    category: 'Informasi' as const,
+    enabled: true,
+    createdAt: '2026-12-01T08:00:00.000Z',
+    updatedAt: '2026-12-01T08:00:00.000Z',
+  };
+  const annDisabled = {
+    id: 'ann-2',
+    title: 'Draft Tersembunyi',
+    message: 'Belum dipublikasikan.',
+    category: 'Penting' as const,
+    enabled: false,
+    createdAt: '2026-12-02T08:00:00.000Z',
+    updatedAt: '2026-12-02T08:00:00.000Z',
+  };
+  const annActiveNew = {
+    id: 'ann-3',
+    title: 'Kebijakan Pengantaran',
+    message: 'Gratis ongkir minimal belanja Rp 50.000.',
+    category: 'Kebijakan Baru' as const,
+    enabled: true,
+    createdAt: '2026-12-03T08:00:00.000Z',
+    updatedAt: '2026-12-03T08:00:00.000Z',
+  };
+
+  const active = getActiveStorefrontAnnouncements({
+    announcements: [annActiveOld, annDisabled, annActiveNew],
+  });
+  assert.deepEqual(
+    active.map((a) => a.id),
+    ['ann-3', 'ann-1']
+  );
+
+  // Deleting all local announcements (empty array) with forcePreferLocal must stay empty
+  const prevEmpty = {
+    ...DEFAULT_STORE_SETTINGS,
+    announcements: [],
+    updatedAt: '2026-12-03T09:00:00.000Z',
+  };
+  const remoteWithAnn = {
+    ...DEFAULT_STORE_SETTINGS,
+    announcements: [annActiveNew],
+    updatedAt: '2026-12-03T08:00:00.000Z',
+  };
+  const merged = mergeStoreSettingsSafely(prevEmpty, remoteWithAnn, {
+    rewardSettings: DEFAULT_REWARD_SETTINGS,
+    spreadsheetConfig: DEFAULT_STORE_SETTINGS.spreadsheetConfig!,
+  });
+  assert.equal(merged.announcements?.length, 0);
+  assert.equal(hasStoreSettingsChanged(prevEmpty, remoteWithAnn), true);
+});
+
+test('resolveOrderGuideVisibility shows only for new users and disappears permanently after 24 hours or dismiss', () => {
+  const t0Iso = '2026-12-01T08:00:00.000Z';
+  const t0 = Date.parse(t0Iso);
+
+  // Brand-new visitor at t=0
+  assert.equal(resolveOrderGuideVisibility({ firstSeenAt: t0Iso }, t0).visible, true);
+
+  // Still within 24 hours (23h 59m)
+  assert.equal(
+    resolveOrderGuideVisibility({ firstSeenAt: t0Iso }, t0 + ORDER_GUIDE_TTL_MS - 1000).visible,
+    true
+  );
+
+  // Exactly 24 hours elapsed -> hidden permanently
+  const after24h = resolveOrderGuideVisibility({ firstSeenAt: t0Iso }, t0 + ORDER_GUIDE_TTL_MS);
+  assert.equal(after24h.visible, false);
+  assert.equal(after24h.expired, true);
+
+  // Closed manually by user before 24h -> hidden immediately
+  const dismissed = resolveOrderGuideVisibility(
+    { firstSeenAt: t0Iso, dismissedAt: '2026-12-01T08:05:00.000Z' },
+    t0 + 10 * 60 * 1000
+  );
+  assert.equal(dismissed.visible, false);
+  assert.equal(dismissed.dismissed, true);
+
+  // Returning customer account created > 24h ago on a fresh device -> hidden
+  const returningCustomer = resolveOrderGuideVisibility(
+    { firstSeenAt: '2026-12-03T08:00:00.000Z' },
+    Date.parse('2026-12-03T08:01:00.000Z'),
+    { customerCreatedAt: '2026-11-20T08:00:00.000Z' }
+  );
+  assert.equal(returningCustomer.visible, false);
+  assert.equal(returningCustomer.expired, true);
+});
+
+
 

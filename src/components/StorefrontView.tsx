@@ -1,12 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
   Award,
+  BookOpen,
   Crown,
   Gift,
   Heart,
   Lock,
   MapPin,
   Maximize2,
+  Megaphone,
   Minimize2,
   Minus,
   Plus,
@@ -19,10 +21,12 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  AnnouncementCategory,
   CartItem,
   CustomerAccount,
   Product,
   ProductCategory,
+  ProductPriceOption,
   RewardClaim,
   StoreSettings,
 } from '../types';
@@ -31,13 +35,18 @@ import {
   doesCustomerMatchWinner,
   findRewardClaimForWinner,
   formatMonthLabel,
+  getActiveStorefrontAnnouncements,
+  getCartItemKey,
+  getProductPriceOptions,
+  getProductVariations,
   hasRewardChoicesForWinner,
   type StorefrontRewardStatus,
 } from '../utils/business';
-import { formatRupiah } from '../utils/format';
+import { formatDateTime, formatRupiah } from '../utils/format';
 import type { SyncConnectionStatus } from '../utils/syncStatus';
 import { BrandLogo } from './BrandLogo';
 import { DraggableFloatingDock } from './DraggableFloatingDock';
+import { OrderTutorialContent } from './OrderTutorialContent';
 import { ProductArtwork } from './ProductArtwork';
 
 interface StorefrontViewProps {
@@ -45,8 +54,11 @@ interface StorefrontViewProps {
   settings: StoreSettings;
   cart: CartItem[];
   syncStatus: SyncConnectionStatus;
-  onAddToCart: (product: Product) => void;
-  onUpdateCartQty: (productId: string, nextQty: number) => void;
+  onAddToCart: (
+    product: Product,
+    selection?: { priceOption?: ProductPriceOption; variation?: string }
+  ) => void;
+  onUpdateCartQty: (cartKeyOrProductId: string, nextQty: number) => void;
   onOpenCart: () => void;
   onOpenLogin: () => void;
   onOpenAdmin: () => void;
@@ -58,9 +70,24 @@ interface StorefrontViewProps {
   onOpenRewardSelection: () => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
+  showOrderGuide?: boolean;
+  onDismissOrderGuide?: () => void;
 }
 
 type CategoryFilter = 'Semua' | ProductCategory;
+
+function getAnnouncementBadgeClasses(category: AnnouncementCategory): string {
+  switch (category) {
+    case 'Kebijakan Baru':
+      return 'bg-purple-50 text-purple-700 border-purple-200';
+    case 'Penting':
+      return 'bg-rose-50 text-rose-700 border-rose-200';
+    case 'Promo & Jadwal':
+      return 'bg-amber-50 text-amber-800 border-amber-200';
+    default:
+      return 'bg-[#FDF2F8] text-pink-700 border-pink-200';
+  }
+}
 
 export function StorefrontView({
   products,
@@ -80,17 +107,31 @@ export function StorefrontView({
   onOpenRewardSelection,
   isFullscreen = false,
   onToggleFullscreen,
+  showOrderGuide = false,
+  onDismissOrderGuide,
 }: StorefrontViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('Semua');
   const [floatingMenuOpen, setFloatingMenuOpen] = useState(false);
+  const [selectedChoices, setSelectedChoices] = useState<
+    Record<string, { priceOptionId?: string; variation?: string }>
+  >({});
 
-  const cartMap = useMemo(() => {
-    const map = new Map<string, number>();
+  const { cartKeyMap, productTotalQtyMap } = useMemo(() => {
+    const keyMap = new Map<string, number>();
+    const prodMap = new Map<string, number>();
     for (const item of cart) {
-      map.set(item.product.id, item.quantity);
+      const key =
+        item.cartKey ||
+        getCartItemKey(
+          item.product.id,
+          item.selectedPriceOption?.id,
+          item.selectedVariation
+        );
+      keyMap.set(key, (keyMap.get(key) ?? 0) + item.quantity);
+      prodMap.set(item.product.id, (prodMap.get(item.product.id) ?? 0) + item.quantity);
     }
-    return map;
+    return { cartKeyMap: keyMap, productTotalQtyMap: prodMap };
   }, [cart]);
 
   const { subtotal, totalQty } = useMemo(() => calculateCartTotals(cart), [cart]);
@@ -100,10 +141,12 @@ export function StorefrontView({
     return products.filter((p) => {
       if (activeCategory !== 'Semua' && p.category !== activeCategory) return false;
       if (!q) return true;
+      const vars = getProductVariations(p);
       return (
         p.name.toLowerCase().includes(q) ||
         p.description.toLowerCase().includes(q) ||
-        p.category.toLowerCase().includes(q)
+        p.category.toLowerCase().includes(q) ||
+        vars.some((v) => v.toLowerCase().includes(q))
       );
     });
   }, [products, activeCategory, searchQuery]);
@@ -111,6 +154,11 @@ export function StorefrontView({
   const availableCount = useMemo(
     () => products.filter((p) => p.available).length,
     [products]
+  );
+
+  const activeAnnouncements = useMemo(
+    () => getActiveStorefrontAnnouncements(settings),
+    [settings]
   );
 
   const loggedInWinner = useMemo(() => {
@@ -378,6 +426,96 @@ export function StorefrontView({
           </div>
         </section>
 
+        {/* Pengumuman Resmi Kedai dari Admin */}
+        {activeAnnouncements.length > 0 && (
+          <section
+            id="storefront-announcements"
+            aria-labelledby="storefront-announcements-heading"
+            className="max-w-6xl mx-auto px-4 sm:px-6 pt-6"
+          >
+            <div className="rounded-2xl border border-pink-200 bg-white/95 p-4 sm:p-5 space-y-3 shadow-xs">
+              <div className="flex items-center justify-between gap-2">
+                <h2
+                  id="storefront-announcements-heading"
+                  className="font-display text-base sm:text-lg font-extrabold text-[#231521] flex items-center gap-2"
+                >
+                  <Megaphone className="w-4 h-4 text-[#FF1493]" />
+                  <span>Pengumuman {settings.storeName}</span>
+                </h2>
+                <span className="text-xs font-mono font-bold text-pink-700 tabular-nums">
+                  {activeAnnouncements.length} info
+                </span>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {activeAnnouncements.map((ann) => (
+                  <article
+                    key={ann.id}
+                    className="rounded-xl border border-pink-100 bg-[#FDF2F8]/60 p-3.5 space-y-1.5"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`inline-flex items-center px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${getAnnouncementBadgeClasses(
+                          ann.category
+                        )}`}
+                      >
+                        {ann.category}
+                      </span>
+                      <span className="text-[11px] text-slate-400">
+                        {formatDateTime(ann.updatedAt || ann.createdAt)}
+                      </span>
+                    </div>
+                    <h3 className="font-display text-sm font-bold text-[#231521]">{ann.title}</h3>
+                    <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
+                      {ann.message}
+                    </p>
+                  </article>
+                ))}
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* Bilah Tata Cara Melakukan Pemesanan (Otomatis untuk Pengguna Baru, Hilang Permanen setelah Ditutup / 24 Jam) */}
+        {showOrderGuide && (
+          <section
+            id="storefront-order-guide"
+            aria-labelledby="storefront-order-guide-heading"
+            className="max-w-6xl mx-auto px-4 sm:px-6 pt-6"
+          >
+            <div className="rounded-2xl border border-pink-200 bg-gradient-to-br from-[#FDF2F8]/95 via-white/95 to-[#FCE7F3]/95 p-4 sm:p-5 space-y-4 shadow-xs">
+              <div className="flex items-start justify-between gap-3">
+                <div className="space-y-1">
+                  <p className="text-[11px] sm:text-xs font-bold text-pink-700 flex items-center gap-1.5">
+                    <BookOpen className="w-4 h-4 text-[#FF1493]" />
+                    <span>Panduan Pengguna Baru · Otomatis hilang dalam 24 jam</span>
+                  </p>
+                  <h2
+                    id="storefront-order-guide-heading"
+                    className="font-display text-base sm:text-lg font-extrabold text-[#231521]"
+                  >
+                    Tata Cara Melakukan Pemesanan
+                  </h2>
+                </div>
+                {onDismissOrderGuide && (
+                  <button
+                    type="button"
+                    onClick={onDismissOrderGuide}
+                    aria-label="Tutup tata cara pemesanan"
+                    title="Tutup permanen"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-pink-50 shrink-0 transition-colors"
+                  >
+                    <X className="w-4 h-4" />
+                    <span className="hidden sm:inline">Tutup</span>
+                  </button>
+                )}
+              </div>
+
+              <OrderTutorialContent />
+            </div>
+          </section>
+        )}
+
         {/* Pemenang Reward Bulanan / Hasil Sementara Top-N */}
         {rewardStatus.monthKey && rewardStatus.winners.length > 0 && (
           <section
@@ -560,7 +698,24 @@ export function StorefrontView({
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
               {filteredProducts.map((product) => {
-                const qtyInCart = cartMap.get(product.id) ?? 0;
+                const priceOptions = getProductPriceOptions(product);
+                const variations = getProductVariations(product);
+                const choice = selectedChoices[product.id];
+                const activeOption =
+                  priceOptions.find((o) => o.id === choice?.priceOptionId) || priceOptions[0];
+                const activeVariation =
+                  choice?.variation && variations.includes(choice.variation)
+                    ? choice.variation
+                    : variations[0] || undefined;
+
+                const activeCartKey = getCartItemKey(
+                  product.id,
+                  activeOption?.id,
+                  activeVariation
+                );
+                const qtyInCart = cartKeyMap.get(activeCartKey) ?? 0;
+                const totalProductQty = productTotalQtyMap.get(product.id) ?? 0;
+
                 return (
                   <article
                     key={product.id}
@@ -583,34 +738,126 @@ export function StorefrontView({
                     </div>
 
                     <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5">
-                      <div className="space-y-1.5">
-                        <div className="flex items-center gap-2 text-xs text-slate-500">
-                          <span className="font-medium text-pink-700">{product.category}</span>
-                          <span aria-hidden="true">·</span>
-                          <span
-                            className={
-                              product.available
-                                ? 'text-emerald-700 font-medium'
-                                : 'text-rose-600 font-medium'
-                            }
-                          >
-                            {product.available ? 'Tersedia' : 'Habis'}
-                          </span>
+                      <div className="space-y-2.5">
+                        <div className="space-y-1.5">
+                          <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
+                            <div className="flex items-center gap-2">
+                              <span className="font-medium text-pink-700">{product.category}</span>
+                              <span aria-hidden="true">·</span>
+                              <span
+                                className={
+                                  product.available
+                                    ? 'text-emerald-700 font-medium'
+                                    : 'text-rose-600 font-medium'
+                                }
+                              >
+                                {product.available ? 'Tersedia' : 'Habis'}
+                              </span>
+                            </div>
+                            {totalProductQty > qtyInCart && (
+                              <span className="text-[11px] font-medium text-pink-700">
+                                {totalProductQty} total di keranjang
+                              </span>
+                            )}
+                          </div>
+
+                          <h3 className="font-display text-base sm:text-lg font-bold text-[#231521] leading-snug">
+                            {product.name}
+                          </h3>
+
+                          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2">
+                            {product.description}
+                          </p>
                         </div>
 
-                        <h3 className="font-display text-base sm:text-lg font-bold text-[#231521] leading-snug">
-                          {product.name}
-                        </h3>
+                        {/* Pemilih Variasi Menu */}
+                        {variations.length > 0 && (
+                          <div className="space-y-1">
+                            <span className="block text-[11px] font-semibold text-slate-600">
+                              Variasi Menu:
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {variations.map((v) => {
+                                const selected = activeVariation === v;
+                                return (
+                                  <button
+                                    key={v}
+                                    type="button"
+                                    disabled={!product.available}
+                                    onClick={() =>
+                                      setSelectedChoices((prev) => ({
+                                        ...prev,
+                                        [product.id]: {
+                                          ...prev[product.id],
+                                          variation: v,
+                                        },
+                                      }))
+                                    }
+                                    aria-pressed={selected}
+                                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition-colors ${
+                                      selected
+                                        ? 'bg-[#FDF2F8] border-pink-500 text-pink-700'
+                                        : 'bg-white border-pink-100 text-slate-600 hover:border-pink-300'
+                                    }`}
+                                  >
+                                    {v}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
 
-                        <p className="text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2">
-                          {product.description}
-                        </p>
+                        {/* Pemilih Pilihan Harga Jual */}
+                        {priceOptions.length > 1 && (
+                          <div className="space-y-1">
+                            <span className="block text-[11px] font-semibold text-slate-600">
+                              Pilih Harga:
+                            </span>
+                            <div className="flex flex-wrap gap-1.5">
+                              {priceOptions.map((opt) => {
+                                const selected = activeOption?.id === opt.id;
+                                return (
+                                  <button
+                                    key={opt.id}
+                                    type="button"
+                                    disabled={!product.available}
+                                    onClick={() =>
+                                      setSelectedChoices((prev) => ({
+                                        ...prev,
+                                        [product.id]: {
+                                          ...prev[product.id],
+                                          priceOptionId: opt.id,
+                                        },
+                                      }))
+                                    }
+                                    aria-pressed={selected}
+                                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition-colors ${
+                                      selected
+                                        ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] border-transparent text-white shadow-xs'
+                                        : 'bg-white border-pink-200 text-slate-700 hover:bg-[#FDF2F8]'
+                                    }`}
+                                  >
+                                    {opt.label} · {formatRupiah(opt.price)}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        )}
                       </div>
 
                       <div className="flex items-center justify-between gap-3 pt-2 border-t border-pink-50">
-                        <span className="font-mono text-base font-bold text-[#231521] tabular-nums">
-                          {formatRupiah(product.price)}
-                        </span>
+                        <div>
+                          <span className="font-mono text-base font-bold text-[#231521] tabular-nums">
+                            {formatRupiah(activeOption.price)}
+                          </span>
+                          {priceOptions.length > 1 && (
+                            <span className="block text-[11px] font-medium text-pink-700">
+                              {activeOption.label}
+                            </span>
+                          )}
+                        </div>
 
                         {!product.available ? (
                           <button
@@ -624,7 +871,7 @@ export function StorefrontView({
                           <div className="flex items-center rounded-xl border border-pink-300 bg-[#FDF2F8]">
                             <button
                               type="button"
-                              onClick={() => onUpdateCartQty(product.id, qtyInCart - 1)}
+                              onClick={() => onUpdateCartQty(activeCartKey, qtyInCart - 1)}
                               aria-label={`Kurangi ${product.name}`}
                               className="w-9 h-9 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-l-xl transition-colors"
                             >
@@ -635,7 +882,7 @@ export function StorefrontView({
                             </span>
                             <button
                               type="button"
-                              onClick={() => onUpdateCartQty(product.id, qtyInCart + 1)}
+                              onClick={() => onUpdateCartQty(activeCartKey, qtyInCart + 1)}
                               aria-label={`Tambah ${product.name}`}
                               className="w-9 h-9 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-r-xl transition-colors"
                             >
@@ -645,7 +892,12 @@ export function StorefrontView({
                         ) : (
                           <button
                             type="button"
-                            onClick={() => onAddToCart(product)}
+                            onClick={() =>
+                              onAddToCart(product, {
+                                priceOption: activeOption,
+                                variation: activeVariation,
+                              })
+                            }
                             aria-label={`Tambah ${product.name} ke keranjang`}
                             className="inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] hover:brightness-105 text-white text-xs sm:text-sm font-semibold shadow-xs shadow-pink-500/20 transition-all whitespace-nowrap shrink-0"
                           >

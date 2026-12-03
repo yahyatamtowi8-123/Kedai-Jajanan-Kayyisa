@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import type { User } from 'firebase/auth';
 import {
   Award,
@@ -49,6 +49,7 @@ import {
   formatMonthLabel,
   getActiveAnnouncedMonthKey,
   getCurrentMonthKey,
+  getNextMonotonicTimestamp,
   isValidAppsScriptUrl,
   isValidSpreadsheetUrl,
   syncRewardPrizesCount,
@@ -136,17 +137,27 @@ export function SettingsTab({
   const [cloudBusy, setCloudBusy] = useState(false);
   const [prizeOptionDrafts, setPrizeOptionDrafts] = useState<Record<number, string>>({});
 
-  // Pastikan form selalu mengikuti sinkronisasi cloud terbaru saat mount/update
+  const isStoreDirtyRef = useRef(false);
+  const isRewardDirtyRef = useRef(false);
+  const isSheetDirtyRef = useRef(false);
+
+  // Sinkronkan hanya bagian form yang sedang tidak diedit agar ketikan admin tidak terhapus oleh sinkronisasi latar belakang
   useEffect(() => {
-    setStoreForm(settings);
-    setRewardForm({
-      ...DEFAULT_REWARD_SETTINGS,
-      ...(settings.rewardSettings || {}),
-    });
-    setSheetForm({
-      ...DEFAULT_SPREADSHEET_CONFIG,
-      ...(settings.spreadsheetConfig || {}),
-    });
+    if (!isStoreDirtyRef.current) {
+      setStoreForm(settings);
+    }
+    if (!isRewardDirtyRef.current) {
+      setRewardForm({
+        ...DEFAULT_REWARD_SETTINGS,
+        ...(settings.rewardSettings || {}),
+      });
+    }
+    if (!isSheetDirtyRef.current) {
+      setSheetForm({
+        ...DEFAULT_SPREADSHEET_CONFIG,
+        ...(settings.spreadsheetConfig || {}),
+      });
+    }
   }, [settings]);
 
   useEffect(() => {
@@ -166,6 +177,16 @@ export function SettingsTab({
   const showSuccess = (text: string) => {
     setFeedback({ type: 'ok', text });
   };
+
+  const resolveOtherSlices = () => ({
+    rewardSettings: isRewardDirtyRef.current
+      ? rewardForm
+      : settings.rewardSettings || rewardForm,
+    spreadsheetConfig: isSheetDirtyRef.current
+      ? sheetForm
+      : settings.spreadsheetConfig || sheetForm,
+    announcements: settings.announcements || [],
+  });
 
   const handleLogoFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -189,12 +210,12 @@ export function SettingsTab({
           ctx.drawImage(img, 0, 0, targetW, targetH);
           finalUrl = canvas.toDataURL('image/jpeg', 0.86);
         }
+        isStoreDirtyRef.current = false;
         const next: StoreSettings = {
           ...storeForm,
           customLogoUrl: finalUrl,
-          rewardSettings: rewardForm,
-          spreadsheetConfig: sheetForm,
-          updatedAt: new Date().toISOString(),
+          ...resolveOtherSlices(),
+          updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
         };
         setStoreForm(next);
         onSaveSettings(next);
@@ -206,12 +227,12 @@ export function SettingsTab({
   };
 
   const handleResetLogo = () => {
+    isStoreDirtyRef.current = false;
     const next: StoreSettings = {
       ...storeForm,
       customLogoUrl: '',
-      rewardSettings: rewardForm,
-      spreadsheetConfig: sheetForm,
-      updatedAt: new Date().toISOString(),
+      ...resolveOtherSlices(),
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(next);
     onSaveSettings(next);
@@ -220,16 +241,18 @@ export function SettingsTab({
 
   const handleSaveStoreSubmit = (e: FormEvent) => {
     e.preventDefault();
+    isStoreDirtyRef.current = false;
     const cleaned: StoreSettings = {
       ...storeForm,
-      storeName: storeForm.storeName.trim() || 'Kedai Jajanan Kayyisa',
-      tagline: storeForm.tagline.trim(),
-      address: storeForm.address.trim(),
-      whatsappNumber: normalizeWhatsAppNumber(storeForm.whatsappNumber),
-      customLogoUrl: storeForm.customLogoUrl.trim(),
-      rewardSettings: rewardForm,
-      spreadsheetConfig: sheetForm,
-      updatedAt: new Date().toISOString(),
+      storeName: (storeForm.storeName.trim() || 'Kedai Jajanan Kayyisa').slice(0, 100),
+      tagline: storeForm.tagline.trim().slice(0, 200),
+      address: storeForm.address.trim().slice(0, 250),
+      whatsappNumber: normalizeWhatsAppNumber(storeForm.whatsappNumber).slice(0, 20),
+      customLogoUrl: storeForm.customLogoUrl.trim().slice(0, 150000),
+      waOpeningTemplate: storeForm.waOpeningTemplate.trim().slice(0, 300),
+      waClosingTemplate: storeForm.waClosingTemplate.trim().slice(0, 300),
+      ...resolveOtherSlices(),
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(cleaned);
     onSaveSettings(cleaned);
@@ -237,6 +260,7 @@ export function SettingsTab({
   };
 
   const handleWinnerCountChange = (count: number) => {
+    isRewardDirtyRef.current = true;
     const safeCount = Math.max(1, Math.min(20, count));
     setRewardForm((prev) => ({
       ...prev,
@@ -246,6 +270,7 @@ export function SettingsTab({
   };
 
   const handlePrizeTitleChange = (rank: number, title: string) => {
+    isRewardDirtyRef.current = true;
     setRewardForm((prev) => ({
       ...prev,
       prizes: prev.prizes.map((p) => (p.rank === rank ? { ...p, title } : p)),
@@ -255,6 +280,7 @@ export function SettingsTab({
   const handleAddPrizeOption = (rank: number) => {
     const raw = (prizeOptionDrafts[rank] || '').trim();
     if (!raw) return;
+    isRewardDirtyRef.current = true;
     setRewardForm((prev) => ({
       ...prev,
       prizes: prev.prizes.map((p) => {
@@ -270,6 +296,7 @@ export function SettingsTab({
   };
 
   const handleRemovePrizeOption = (rank: number, optIndex: number) => {
+    isRewardDirtyRef.current = true;
     setRewardForm((prev) => ({
       ...prev,
       prizes: prev.prizes.map((p) => {
@@ -280,13 +307,21 @@ export function SettingsTab({
     }));
   };
 
+  const resolveStoreSlice = () =>
+    isStoreDirtyRef.current ? storeForm : settings;
+
   const handleSaveRewardSubmit = (e: FormEvent) => {
     e.preventDefault();
+    isRewardDirtyRef.current = false;
+    const baseStore = resolveStoreSlice();
     const nextSettings: StoreSettings = {
-      ...storeForm,
+      ...baseStore,
       rewardSettings: rewardForm,
-      spreadsheetConfig: sheetForm,
-      updatedAt: new Date().toISOString(),
+      spreadsheetConfig: isSheetDirtyRef.current
+        ? sheetForm
+        : settings.spreadsheetConfig || sheetForm,
+      announcements: settings.announcements || [],
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
     onSaveSettings(nextSettings);
@@ -294,6 +329,8 @@ export function SettingsTab({
   };
 
   const handleAnnounceNow = () => {
+    isRewardDirtyRef.current = false;
+    const baseStore = resolveStoreSlice();
     const nextReward: RewardSettings = {
       ...rewardForm,
       enabled: true,
@@ -301,10 +338,13 @@ export function SettingsTab({
     };
     setRewardForm(nextReward);
     const nextSettings: StoreSettings = {
-      ...storeForm,
+      ...baseStore,
       rewardSettings: nextReward,
-      spreadsheetConfig: sheetForm,
-      updatedAt: new Date().toISOString(),
+      spreadsheetConfig: isSheetDirtyRef.current
+        ? sheetForm
+        : settings.spreadsheetConfig || sheetForm,
+      announcements: settings.announcements || [],
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
     onSaveSettings(nextSettings);
@@ -314,6 +354,8 @@ export function SettingsTab({
   };
 
   const handleUseAutoEndOfMonth = () => {
+    isRewardDirtyRef.current = false;
+    const baseStore = resolveStoreSlice();
     const nextReward: RewardSettings = {
       ...rewardForm,
       autoAnnounceEndOfMonth: true,
@@ -321,10 +363,13 @@ export function SettingsTab({
     };
     setRewardForm(nextReward);
     const nextSettings: StoreSettings = {
-      ...storeForm,
+      ...baseStore,
       rewardSettings: nextReward,
-      spreadsheetConfig: sheetForm,
-      updatedAt: new Date().toISOString(),
+      spreadsheetConfig: isSheetDirtyRef.current
+        ? sheetForm
+        : settings.spreadsheetConfig || sheetForm,
+      announcements: settings.announcements || [],
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
     onSaveSettings(nextSettings);
@@ -348,17 +393,22 @@ export function SettingsTab({
       return;
     }
 
+    isSheetDirtyRef.current = false;
     const cleanedSheet: SpreadsheetSyncConfig = {
       ...sheetForm,
       appsScriptUrl: sheetForm.appsScriptUrl.trim(),
       spreadsheetUrl: sheetForm.spreadsheetUrl.trim(),
     };
     setSheetForm(cleanedSheet);
+    const baseStore = resolveStoreSlice();
     const nextSettings: StoreSettings = {
-      ...storeForm,
-      rewardSettings: rewardForm,
+      ...baseStore,
+      rewardSettings: isRewardDirtyRef.current
+        ? rewardForm
+        : settings.rewardSettings || rewardForm,
       spreadsheetConfig: cleanedSheet,
-      updatedAt: new Date().toISOString(),
+      announcements: settings.announcements || [],
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
     onSaveSettings(nextSettings);
@@ -371,13 +421,17 @@ export function SettingsTab({
       const res = await verifyAppsScriptConnection(sheetForm.appsScriptUrl);
       if (res.ok) {
         if (res.spreadsheetUrl && !sheetForm.spreadsheetUrl.trim()) {
+          isSheetDirtyRef.current = false;
           const nextSheet = { ...sheetForm, spreadsheetUrl: res.spreadsheetUrl };
           setSheetForm(nextSheet);
           onSaveSettings({
-            ...storeForm,
-            rewardSettings: rewardForm,
+            ...resolveStoreSlice(),
+            rewardSettings: isRewardDirtyRef.current
+              ? rewardForm
+              : settings.rewardSettings || rewardForm,
             spreadsheetConfig: nextSheet,
-            updatedAt: new Date().toISOString(),
+            announcements: settings.announcements || [],
+            updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
           });
         }
         showSuccess(res.message);
@@ -669,9 +723,10 @@ export function SettingsTab({
                   id="logo-url-input"
                   type="text"
                   value={storeForm.customLogoUrl}
-                  onChange={(e) =>
-                    setStoreForm({ ...storeForm, customLogoUrl: e.target.value })
-                  }
+                  onChange={(e) => {
+                    isStoreDirtyRef.current = true;
+                    setStoreForm({ ...storeForm, customLogoUrl: e.target.value });
+                  }}
                   placeholder="Atau tempel URL logo gambar (https://...)"
                   className="w-full px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs"
                 />
@@ -688,8 +743,12 @@ export function SettingsTab({
                 id="set-store-name"
                 type="text"
                 required
+                maxLength={100}
                 value={storeForm.storeName}
-                onChange={(e) => setStoreForm({ ...storeForm, storeName: e.target.value })}
+                onChange={(e) => {
+                  isStoreDirtyRef.current = true;
+                  setStoreForm({ ...storeForm, storeName: e.target.value });
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
               />
             </div>
@@ -701,8 +760,12 @@ export function SettingsTab({
               <input
                 id="set-tagline"
                 type="text"
+                maxLength={200}
                 value={storeForm.tagline}
-                onChange={(e) => setStoreForm({ ...storeForm, tagline: e.target.value })}
+                onChange={(e) => {
+                  isStoreDirtyRef.current = true;
+                  setStoreForm({ ...storeForm, tagline: e.target.value });
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
               />
             </div>
@@ -716,8 +779,12 @@ export function SettingsTab({
               <input
                 id="set-address"
                 type="text"
+                maxLength={250}
                 value={storeForm.address}
-                onChange={(e) => setStoreForm({ ...storeForm, address: e.target.value })}
+                onChange={(e) => {
+                  isStoreDirtyRef.current = true;
+                  setStoreForm({ ...storeForm, address: e.target.value });
+                }}
                 className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
               />
             </div>
@@ -729,8 +796,12 @@ export function SettingsTab({
               <input
                 id="set-wa"
                 type="tel"
+                maxLength={20}
                 value={storeForm.whatsappNumber}
-                onChange={(e) => setStoreForm({ ...storeForm, whatsappNumber: e.target.value })}
+                onChange={(e) => {
+                  isStoreDirtyRef.current = true;
+                  setStoreForm({ ...storeForm, whatsappNumber: e.target.value });
+                }}
                 placeholder="6281234567890"
                 className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm font-mono"
               />
@@ -745,10 +816,12 @@ export function SettingsTab({
               <textarea
                 id="set-wa-open"
                 rows={2}
+                maxLength={300}
                 value={storeForm.waOpeningTemplate}
-                onChange={(e) =>
-                  setStoreForm({ ...storeForm, waOpeningTemplate: e.target.value })
-                }
+                onChange={(e) => {
+                  isStoreDirtyRef.current = true;
+                  setStoreForm({ ...storeForm, waOpeningTemplate: e.target.value });
+                }}
                 className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs"
               />
             </div>
@@ -760,10 +833,12 @@ export function SettingsTab({
               <textarea
                 id="set-wa-close"
                 rows={2}
+                maxLength={300}
                 value={storeForm.waClosingTemplate}
-                onChange={(e) =>
-                  setStoreForm({ ...storeForm, waClosingTemplate: e.target.value })
-                }
+                onChange={(e) => {
+                  isStoreDirtyRef.current = true;
+                  setStoreForm({ ...storeForm, waClosingTemplate: e.target.value });
+                }}
                 className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs"
               />
             </div>
@@ -803,9 +878,10 @@ export function SettingsTab({
               <input
                 type="checkbox"
                 checked={rewardForm.enabled}
-                onChange={(e) =>
-                  setRewardForm((prev) => ({ ...prev, enabled: e.target.checked }))
-                }
+                onChange={(e) => {
+                  isRewardDirtyRef.current = true;
+                  setRewardForm((prev) => ({ ...prev, enabled: e.target.checked }));
+                }}
                 className="w-4 h-4 accent-pink-600 rounded"
               />
               <span>Aktifkan Program Reward</span>
@@ -857,12 +933,13 @@ export function SettingsTab({
                 <input
                   type="checkbox"
                   checked={rewardForm.autoAnnounceEndOfMonth}
-                  onChange={(e) =>
+                  onChange={(e) => {
+                    isRewardDirtyRef.current = true;
                     setRewardForm((prev) => ({
                       ...prev,
                       autoAnnounceEndOfMonth: e.target.checked,
-                    }))
-                  }
+                    }));
+                  }}
                   className="w-4 h-4 accent-pink-600 rounded"
                 />
                 <span>Otomatis diumumkan setiap akhir bulan</span>
@@ -1145,7 +1222,10 @@ export function SettingsTab({
                   id="gas-url"
                   type="url"
                   value={sheetForm.appsScriptUrl}
-                  onChange={(e) => setSheetForm({ ...sheetForm, appsScriptUrl: e.target.value })}
+                  onChange={(e) => {
+                    isSheetDirtyRef.current = true;
+                    setSheetForm({ ...sheetForm, appsScriptUrl: e.target.value });
+                  }}
                   placeholder="https://script.google.com/macros/s/.../exec"
                   className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs font-mono"
                 />
@@ -1160,9 +1240,10 @@ export function SettingsTab({
                     id="gsheet-url"
                     type="url"
                     value={sheetForm.spreadsheetUrl}
-                    onChange={(e) =>
-                      setSheetForm({ ...sheetForm, spreadsheetUrl: e.target.value })
-                    }
+                    onChange={(e) => {
+                      isSheetDirtyRef.current = true;
+                      setSheetForm({ ...sheetForm, spreadsheetUrl: e.target.value });
+                    }}
                     placeholder="https://docs.google.com/spreadsheets/d/..."
                     className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs font-mono"
                   />
@@ -1185,7 +1266,10 @@ export function SettingsTab({
               <input
                 type="checkbox"
                 checked={sheetForm.autoSync}
-                onChange={(e) => setSheetForm({ ...sheetForm, autoSync: e.target.checked })}
+                onChange={(e) => {
+                  isSheetDirtyRef.current = true;
+                  setSheetForm({ ...sheetForm, autoSync: e.target.checked });
+                }}
                 className="w-4 h-4 accent-pink-600 rounded"
               />
               <span>Sinkronkan otomatis setiap ada perubahan data &amp; saat aplikasi dibuka</span>

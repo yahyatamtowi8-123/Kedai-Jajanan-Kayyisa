@@ -3,6 +3,7 @@ import type {
   CustomerAccount,
   Expense,
   Order,
+  OrderGuideState,
   Product,
   RewardClaim,
   StoreSettings,
@@ -30,6 +31,7 @@ const KEYS = {
   CUSTOMER_SESSION: 'kayyisa_customer_session_v2',
   REWARD_CLAIMS: 'kayyisa_reward_claims_v2',
   DELETED_IDS: 'kayyisa_deleted_ids_v2',
+  ORDER_GUIDE: 'kayyisa_order_guide_v1',
 };
 
 export const ORDERS_STORAGE_KEY = KEYS.ORDERS;
@@ -94,6 +96,7 @@ export function loadSettings(): StoreSettings {
       ...DEFAULT_REWARD_SETTINGS,
       ...(loaded.rewardSettings || {}),
     },
+    announcements: Array.isArray(loaded.announcements) ? loaded.announcements : [],
     spreadsheetConfig: {
       ...DEFAULT_SPREADSHEET_CONFIG,
       ...loadedSheet,
@@ -205,6 +208,26 @@ export function mergeDeletedIds(ids: string[]): string[] {
 
 export function clearDeletedIds(): void {
   writeJson(KEYS.DELETED_IDS, []);
+}
+
+export function loadOrInitOrderGuideState(
+  nowIso: string = new Date().toISOString()
+): OrderGuideState {
+  return readJson<OrderGuideState>(KEYS.ORDER_GUIDE, () => ({
+    firstSeenAt: nowIso,
+  }));
+}
+
+export function dismissOrderGuideState(
+  nowIso: string = new Date().toISOString()
+): OrderGuideState {
+  const current = loadOrInitOrderGuideState(nowIso);
+  const next: OrderGuideState = {
+    ...current,
+    dismissedAt: current.dismissedAt || nowIso,
+  };
+  writeJson(KEYS.ORDER_GUIDE, next);
+  return next;
 }
 
 export function resetAllStoreData(): {

@@ -11,6 +11,8 @@
         "description": { "type": "string", "maxLength": 500 },
         "price": { "type": "number" },
         "costPrice": { "type": "number" },
+        "priceOptions": { "type": "array" },
+        "variations": { "type": "array" },
         "available": { "type": "boolean" },
         "imageUrl": { "type": "string", "maxLength": 150000 },
         "artworkId": { "type": "string", "maxLength": 40 },
@@ -125,6 +127,7 @@
         "waClosingTemplate": { "type": "string", "maxLength": 300 },
         "rewardSettings": { "type": "object" },
         "spreadsheetConfig": { "type": "object" },
+        "announcements": { "type": "array" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["storeName"]

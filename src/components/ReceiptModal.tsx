@@ -1,6 +1,7 @@
-import { FileDown, MessageCircle, X } from 'lucide-react';
+import { useState } from 'react';
+import { Check, Copy, FileDown, MessageCircle, X } from 'lucide-react';
 import type { Order, StoreSettings } from '../types';
-import { formatDateTime, formatRupiah } from '../utils/format';
+import { formatDateTime, formatRupiah, normalizeWhatsAppNumber } from '../utils/format';
 import { buildWhatsAppReceiptText, buildWhatsAppUrl } from '../utils/business';
 import { downloadOrderReceiptPdf } from '../utils/pdfReceipt';
 
@@ -21,12 +22,24 @@ export function ReceiptModal({
   targetPhone = 'customer',
   onClose,
 }: ReceiptModalProps) {
+  const [copiedWa, setCopiedWa] = useState(false);
   if (!order) return null;
 
   const receiptText = buildWhatsAppReceiptText(order, settings);
-  const waDestination =
+  const rawDestination =
     targetPhone === 'store' ? settings.whatsappNumber : order.customerWhatsapp;
-  const waUrl = buildWhatsAppUrl(waDestination, receiptText);
+  const normalizedDestination = normalizeWhatsAppNumber(rawDestination || '');
+  const waUrl = buildWhatsAppUrl(normalizedDestination, receiptText);
+
+  const handleCopyWaText = async () => {
+    try {
+      await navigator.clipboard.writeText(receiptText);
+      setCopiedWa(true);
+      window.setTimeout(() => setCopiedWa(false), 2500);
+    } catch {
+      // Clipboard dibatasi oleh browser
+    }
+  };
 
   return (
     <div
@@ -120,6 +133,14 @@ export function ReceiptModal({
               </span>
             </div>
           </div>
+
+          {!normalizedDestination && (
+            <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">
+              {targetPhone === 'store'
+                ? 'Nomor WhatsApp kedai belum diatur admin. Gunakan tombol Salin Pesan WhatsApp di bawah atau Download PDF.'
+                : 'Nomor WhatsApp pelanggan tidak diisi pada pesanan ini.'}
+            </p>
+          )}
         </div>
 
         <div className="px-5 py-4 border-t border-pink-100 bg-white flex flex-wrap items-center justify-end gap-2.5">
@@ -131,7 +152,7 @@ export function ReceiptModal({
             <FileDown className="w-4 h-4" />
             <span>Download Struk (PDF)</span>
           </button>
-          {waDestination && (
+          {normalizedDestination ? (
             <a
               href={waUrl}
               target="_blank"
@@ -139,8 +160,19 @@ export function ReceiptModal({
               className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold transition-colors"
             >
               <MessageCircle className="w-4 h-4" />
-              {targetPhone === 'store' ? 'Buka WhatsApp Toko' : 'Kirim ke WA Pelanggan'}
+              <span>
+                {targetPhone === 'store' ? 'Kirim via WhatsApp Toko' : 'Kirim ke WA Pelanggan'}
+              </span>
             </a>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void handleCopyWaText()}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#16A34A] hover:bg-[#15803D] text-white text-sm font-semibold transition-colors"
+            >
+              {copiedWa ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+              <span>{copiedWa ? 'Teks WA Tersalin' : 'Salin Pesan WhatsApp'}</span>
+            </button>
           )}
         </div>
       </div>
