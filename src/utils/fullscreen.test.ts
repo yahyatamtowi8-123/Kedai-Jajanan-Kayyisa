@@ -1,6 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { shouldAttemptAutoFullscreen } from './fullscreen';
+import {
+  canExitFullscreenInUi,
+  resolveMandatoryFullscreenGate,
+  shouldAttemptAutoFullscreen,
+} from './fullscreen';
 import { getVoiceConfig, pickVoiceDescriptorMatch } from './voice';
 
 test('shouldAttemptAutoFullscreen triggers only once on initial access before user exit', () => {
@@ -39,6 +43,60 @@ test('shouldAttemptAutoFullscreen triggers only once on initial access before us
     }),
     false
   );
+});
+
+test('resolveMandatoryFullscreenGate locks UI whenever supported browser is outside fullscreen', () => {
+  assert.equal(
+    resolveMandatoryFullscreenGate({
+      supported: true,
+      policyBlocked: false,
+      isFullscreen: false,
+      isOpeningView: false,
+    }),
+    true
+  );
+
+  assert.equal(
+    resolveMandatoryFullscreenGate({
+      supported: true,
+      policyBlocked: false,
+      isFullscreen: true,
+      isOpeningView: false,
+    }),
+    false
+  );
+
+  assert.equal(
+    resolveMandatoryFullscreenGate({
+      supported: true,
+      policyBlocked: true,
+      isFullscreen: false,
+      isOpeningView: false,
+    }),
+    false
+  );
+
+  assert.equal(
+    resolveMandatoryFullscreenGate({
+      supported: false,
+      policyBlocked: false,
+      isFullscreen: false,
+      isOpeningView: false,
+    }),
+    false
+  );
+
+  assert.equal(
+    resolveMandatoryFullscreenGate({
+      supported: true,
+      policyBlocked: false,
+      isFullscreen: false,
+      isOpeningView: true,
+    }),
+    false
+  );
+
+  assert.equal(canExitFullscreenInUi(), false);
 });
 
 test('getVoiceConfig uses polite adult female voice for both welcome and order confirmation', () => {

@@ -5,10 +5,17 @@ import { BrandLogo } from './BrandLogo';
 
 interface OpeningAnimationProps {
   settings: StoreSettings;
+  isFullscreen?: boolean;
+  onInteract?: () => void;
   onComplete: () => void;
 }
 
-export function OpeningAnimation({ settings, onComplete }: OpeningAnimationProps) {
+export function OpeningAnimation({
+  settings,
+  isFullscreen = false,
+  onInteract,
+  onComplete,
+}: OpeningAnimationProps) {
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
@@ -21,7 +28,8 @@ export function OpeningAnimation({ settings, onComplete }: OpeningAnimationProps
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-gradient-to-br from-[#FDF2F8]/95 via-white/95 to-[#FCE7F3]/95 backdrop-blur-xs px-6 text-center"
+      onClick={() => onInteract?.()}
+      className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-gradient-to-br from-[#FDF2F8]/95 via-white/95 to-[#FCE7F3]/95 backdrop-blur-xs px-6 text-center cursor-pointer"
       role="status"
       aria-label={`Membuka ${settings.storeName}`}
     >
@@ -72,6 +80,12 @@ export function OpeningAnimation({ settings, onComplete }: OpeningAnimationProps
             className="h-full w-full bg-gradient-to-r from-[#FF1493] to-[#EC4899]"
           />
         </div>
+
+        {!isFullscreen && (
+          <p className="mt-4 text-xs font-medium text-pink-700/80">
+            Ketuk layar untuk langsung masuk mode layar penuh
+          </p>
+        )}
       </motion.div>
     </div>
   );

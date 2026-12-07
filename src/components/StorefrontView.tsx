@@ -9,7 +9,6 @@ import {
   MapPin,
   Maximize2,
   Megaphone,
-  Minimize2,
   Minus,
   Plus,
   Search,
@@ -231,19 +230,15 @@ export function StorefrontView({
 
             {/* Tombol ikon minimalis khusus HP */}
             <div className="flex items-center gap-2 md:hidden shrink-0">
-              {onToggleFullscreen && (
+              {onToggleFullscreen && !isFullscreen && (
                 <button
                   type="button"
                   onClick={onToggleFullscreen}
-                  aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
-                  title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                  aria-label="Masuk layar penuh"
+                  title="Layar Penuh"
                   className="w-10 h-10 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-pink-700 hover:bg-pink-50 transition-colors"
                 >
-                  {isFullscreen ? (
-                    <Minimize2 className="w-4 h-4" />
-                  ) : (
-                    <Maximize2 className="w-4 h-4" />
-                  )}
+                  <Maximize2 className="w-4 h-4" />
                 </button>
               )}
               <button
@@ -356,19 +351,15 @@ export function StorefrontView({
               )}
             </button>
 
-            {onToggleFullscreen && (
+            {onToggleFullscreen && !isFullscreen && (
               <button
                 type="button"
                 onClick={onToggleFullscreen}
-                aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
-                title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                aria-label="Masuk layar penuh"
+                title="Layar Penuh"
                 className="hidden lg:inline-flex items-center justify-center w-10 h-10 rounded-2xl border border-pink-200 bg-white text-pink-700 hover:bg-[#FDF2F8] transition-colors shrink-0"
               >
-                {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Maximize2 className="w-4 h-4" />
-                )}
+                <Maximize2 className="w-4 h-4" />
               </button>
             )}
           </div>
@@ -1010,22 +1001,18 @@ export function StorefrontView({
             </span>
           </button>
 
-          {onToggleFullscreen && (
+          {onToggleFullscreen && !isFullscreen && (
             <button
               type="button"
               onClick={() => {
                 setFloatingMenuOpen(false);
                 onToggleFullscreen();
               }}
-              aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
+              aria-label="Masuk layar penuh"
               className="col-span-2 flex items-center justify-center gap-2 px-3 py-2 rounded-2xl text-xs font-semibold bg-white border border-pink-200 text-pink-700 hover:bg-[#FDF2F8] transition-colors"
             >
-              {isFullscreen ? (
-                <Minimize2 className="w-4 h-4 shrink-0" />
-              ) : (
-                <Maximize2 className="w-4 h-4 shrink-0" />
-              )}
-              <span>{isFullscreen ? 'Keluar Layar Penuh' : 'Masuk Layar Penuh'}</span>
+              <Maximize2 className="w-4 h-4 shrink-0" />
+              <span>Masuk Layar Penuh</span>
             </button>
           )}
         </div>

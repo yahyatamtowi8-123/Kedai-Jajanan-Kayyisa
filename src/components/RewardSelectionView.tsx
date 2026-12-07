@@ -6,7 +6,6 @@ import {
   Gift,
   Maximize2,
   MessageCircle,
-  Minimize2,
   ShoppingBag,
   Sparkles,
 } from 'lucide-react';
@@ -90,19 +89,15 @@ export function RewardSelectionView({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {onToggleFullscreen && (
+            {onToggleFullscreen && !isFullscreen && (
               <button
                 type="button"
                 onClick={onToggleFullscreen}
-                aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
-                title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                aria-label="Masuk layar penuh"
+                title="Layar Penuh"
                 className="inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-3 sm:py-2 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap"
               >
-                {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Maximize2 className="w-4 h-4" />
-                )}
+                <Maximize2 className="w-4 h-4" />
               </button>
             )}
 

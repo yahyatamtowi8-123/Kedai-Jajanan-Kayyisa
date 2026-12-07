@@ -1,3 +1,9 @@
+import {
+  getCachedCustomNotificationToneUrl,
+  getCustomNotificationToneMeta,
+  preloadCustomNotificationToneUrl,
+} from './deviceNotifications';
+
 const VOICE_MUTE_KEY = 'kayyisa_voice_muted_v1';
 const NOTIFICATION_MUTE_KEY = 'kayyisa_notif_sound_muted_v1';
 
@@ -25,6 +31,8 @@ interface VoiceDebugSnapshot {
 interface NotificationToneDebugSnapshot {
   orderCount: number;
   latestOrderNumber?: string;
+  toneSource: 'custom' | 'default_gojek';
+  customFileName?: string;
   playedAt: string;
 }
 
@@ -209,19 +217,52 @@ function playSweetChime(config: VoiceConfig): void {
   }
 }
 
-export function playOrderNotificationSound(options?: {
-  force?: boolean;
-  orderCount?: number;
-  latestOrderNumber?: string;
-}): boolean {
-  if (typeof window === 'undefined') return false;
-  if (!options?.force && isNotificationSoundMuted()) return false;
+export interface GojekToneStep {
+  freq: number;
+  offset: number;
+  duration: number;
+  gain: number;
+  wave: OscillatorType;
+}
 
-  window.__kayyisaLastNotificationTone = {
-    orderCount: options?.orderCount ?? 1,
-    latestOrderNumber: options?.latestOrderNumber,
-    playedAt: new Date().toISOString(),
-  };
+const DEFAULT_GOJEK_TONE_SEQUENCE: ReadonlyArray<GojekToneStep> = [
+  // Bass punch awal untuk proyeksi keras di speaker HP/laptop
+  { freq: 196.0, offset: 0.0, duration: 0.14, gain: 0.45, wave: 'triangle' },
+  { freq: 392.0, offset: 0.24, duration: 0.18, gain: 0.45, wave: 'triangle' },
+  { freq: 392.0, offset: 0.54, duration: 0.24, gain: 0.5, wave: 'triangle' },
+  // Arpeggio cepat pembuka heboh (G5 -> B5 -> D6 -> G6)
+  { freq: 783.99, offset: 0.0, duration: 0.12, gain: 0.42, wave: 'square' },
+  { freq: 987.77, offset: 0.07, duration: 0.12, gain: 0.42, wave: 'square' },
+  { freq: 1174.66, offset: 0.14, duration: 0.14, gain: 0.46, wave: 'triangle' },
+  { freq: 1567.98, offset: 0.22, duration: 0.2, gain: 0.58, wave: 'triangle' },
+  // Aksen bel ganda khas notifikasi order masuk yang mendesak & ceria
+  { freq: 1318.51, offset: 0.36, duration: 0.14, gain: 0.48, wave: 'square' },
+  { freq: 1567.98, offset: 0.36, duration: 0.16, gain: 0.42, wave: 'sine' },
+  { freq: 1174.66, offset: 0.45, duration: 0.12, gain: 0.44, wave: 'triangle' },
+  // Klimaks chord tinggi keras + ring kedua
+  { freq: 1567.98, offset: 0.54, duration: 0.36, gain: 0.62, wave: 'square' },
+  { freq: 1975.53, offset: 0.54, duration: 0.38, gain: 0.48, wave: 'triangle' },
+  { freq: 2349.32, offset: 0.56, duration: 0.42, gain: 0.44, wave: 'sine' },
+  // Echo ring penyambung agar tidak terlewat
+  { freq: 1174.66, offset: 0.88, duration: 0.13, gain: 0.44, wave: 'triangle' },
+  { freq: 1567.98, offset: 0.96, duration: 0.44, gain: 0.58, wave: 'square' },
+  { freq: 2349.32, offset: 0.96, duration: 0.48, gain: 0.4, wave: 'sine' },
+];
+
+export function getDefaultGojekToneSteps(): ReadonlyArray<GojekToneStep> {
+  return DEFAULT_GOJEK_TONE_SEQUENCE;
+}
+
+let activeCustomAudioEl: HTMLAudioElement | null = null;
+
+export function playDefaultGojekOrderTone(): boolean {
+  if (typeof window === 'undefined') return false;
+
+  try {
+    navigator.vibrate?.([220, 80, 220, 80, 360]);
+  } catch {
+    // Abaikan jika browser membatasi vibration API
+  }
 
   const AudioCtx =
     window.AudioContext ||
@@ -234,38 +275,119 @@ export function playOrderNotificationSound(options?: {
       void ctx.resume().catch(() => {});
     }
 
-    // Nada notifikasi pesanan masuk: ding-dong-ding ceria khas kasir kedai
-    const chimeNotes = [
-      { freq: 880, offset: 0, duration: 0.24 },
-      { freq: 1174.66, offset: 0.12, duration: 0.28 },
-      { freq: 1567.98, offset: 0.24, duration: 0.42 },
-    ];
+    const compressor = ctx.createDynamicsCompressor();
+    compressor.threshold.setValueAtTime(-18, ctx.currentTime);
+    compressor.knee.setValueAtTime(12, ctx.currentTime);
+    compressor.ratio.setValueAtTime(8, ctx.currentTime);
+    compressor.attack.setValueAtTime(0.002, ctx.currentTime);
+    compressor.release.setValueAtTime(0.12, ctx.currentTime);
+
+    const masterGain = ctx.createGain();
+    masterGain.gain.setValueAtTime(0.95, ctx.currentTime);
+
+    compressor.connect(masterGain);
+    masterGain.connect(ctx.destination);
+
     const now = ctx.currentTime;
 
-    chimeNotes.forEach(({ freq, offset, duration }) => {
+    DEFAULT_GOJEK_TONE_SEQUENCE.forEach(({ freq, offset, duration, gain: peakGain, wave }) => {
       const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = 'sine';
+      const noteGain = ctx.createGain();
+      osc.type = wave;
       osc.frequency.setValueAtTime(freq, now + offset);
 
-      gain.gain.setValueAtTime(0.0001, now + offset);
-      gain.gain.exponentialRampToValueAtTime(0.14, now + offset + 0.02);
-      gain.gain.exponentialRampToValueAtTime(0.0001, now + offset + duration);
+      noteGain.gain.setValueAtTime(0.0001, now + offset);
+      noteGain.gain.exponentialRampToValueAtTime(peakGain, now + offset + 0.012);
+      noteGain.gain.exponentialRampToValueAtTime(0.0001, now + offset + duration);
 
-      osc.connect(gain);
-      gain.connect(ctx.destination);
+      osc.connect(noteGain);
+      noteGain.connect(compressor);
       osc.start(now + offset);
-      osc.stop(now + offset + duration + 0.04);
+      osc.stop(now + offset + duration + 0.03);
     });
 
     window.setTimeout(() => {
       void ctx.close().catch(() => {});
-    }, 1400);
+    }, 1850);
 
     return true;
   } catch {
     return false;
   }
+}
+
+export function playOrderNotificationSound(options?: {
+  force?: boolean;
+  orderCount?: number;
+  latestOrderNumber?: string;
+}): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!options?.force && isNotificationSoundMuted()) return false;
+
+  const customMeta = getCustomNotificationToneMeta();
+  const cachedCustomUrl = getCachedCustomNotificationToneUrl();
+
+  const snapshotBase = {
+    orderCount: options?.orderCount ?? 1,
+    latestOrderNumber: options?.latestOrderNumber,
+    playedAt: new Date().toISOString(),
+  };
+
+  const tryPlayCustomAudio = (url: string): boolean => {
+    try {
+      if (activeCustomAudioEl) {
+        activeCustomAudioEl.pause();
+        activeCustomAudioEl.currentTime = 0;
+      }
+      const audio = new Audio(url);
+      audio.volume = 1;
+      activeCustomAudioEl = audio;
+      try {
+        navigator.vibrate?.([220, 80, 220, 80, 360]);
+      } catch {
+        // Abaikan
+      }
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch(() => {
+          playDefaultGojekOrderTone();
+        });
+      }
+      window.__kayyisaLastNotificationTone = {
+        ...snapshotBase,
+        toneSource: 'custom',
+        customFileName: customMeta?.fileName,
+      };
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  if (customMeta && cachedCustomUrl && tryPlayCustomAudio(cachedCustomUrl)) {
+    return true;
+  }
+
+  if (customMeta && !cachedCustomUrl) {
+    window.__kayyisaLastNotificationTone = {
+      ...snapshotBase,
+      toneSource: 'custom',
+      customFileName: customMeta.fileName,
+    };
+    void preloadCustomNotificationToneUrl().then((loadedUrl) => {
+      if (!loadedUrl || !tryPlayCustomAudio(loadedUrl)) {
+        playDefaultGojekOrderTone();
+      }
+    });
+    return true;
+  }
+
+  window.__kayyisaLastNotificationTone = {
+    ...snapshotBase,
+    toneSource: 'default_gojek',
+  };
+
+  return playDefaultGojekOrderTone();
 }
 
 export function playKayyisaVoice(

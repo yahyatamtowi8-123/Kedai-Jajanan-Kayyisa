@@ -10,7 +10,6 @@ import {
   Lock,
   MapPin,
   Maximize2,
-  Minimize2,
   Phone,
   User,
   UserPlus,
@@ -237,19 +236,15 @@ export function AuthScreen({
           </div>
 
           <div className="flex items-center gap-1.5 shrink-0">
-            {onToggleFullscreen && (
+            {onToggleFullscreen && !isFullscreen && (
               <button
                 type="button"
                 onClick={onToggleFullscreen}
-                aria-label={isFullscreen ? 'Keluar layar penuh' : 'Masuk layar penuh'}
-                title={isFullscreen ? 'Keluar Layar Penuh' : 'Layar Penuh'}
+                aria-label="Masuk layar penuh"
+                title="Layar Penuh"
                 className="w-9 h-9 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-pink-600 hover:bg-pink-50 transition-colors shrink-0"
               >
-                {isFullscreen ? (
-                  <Minimize2 className="w-4 h-4" />
-                ) : (
-                  <Maximize2 className="w-4 h-4" />
-                )}
+                <Maximize2 className="w-4 h-4" />
               </button>
             )}
 

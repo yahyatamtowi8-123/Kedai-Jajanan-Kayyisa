@@ -5,6 +5,7 @@ import { AuthScreen } from './components/AuthScreen';
 import { CartDrawer } from './components/CartDrawer';
 import { CustomerAccountView } from './components/CustomerAccountView';
 import { LoadingOverlay } from './components/LoadingOverlay';
+import { MandatoryFullscreenGate } from './components/MandatoryFullscreenGate';
 import { OpeningAnimation } from './components/OpeningAnimation';
 import { ReceiptModal } from './components/ReceiptModal';
 import { RewardSelectionView } from './components/RewardSelectionView';
@@ -123,12 +124,19 @@ import {
   warmUpKayyisaVoice,
 } from './utils/voice';
 import {
-  enterFullscreenSafe,
-  hasAttemptedFirstAccessFullscreen,
+  getDeviceNotificationPermission,
+  preloadCustomNotificationToneUrl,
+  registerNotificationServiceWorker,
+  sendDeviceOrderNotification,
+} from './utils/deviceNotifications';
+import { formatRupiah } from './utils/format';
+import {
+  enforceFullscreenSafe,
+  enterFullscreenWithStatus,
   isCurrentlyFullscreen,
+  isFullscreenSupported,
   markFirstAccessFullscreenAttempted,
-  shouldAttemptAutoFullscreen,
-  toggleFullscreenSafe,
+  resolveMandatoryFullscreenGate,
   updateFullscreenDebugState,
 } from './utils/fullscreen';
 
@@ -202,6 +210,13 @@ export default function App() {
   const [latestOnlineOrder, setLatestOnlineOrder] = useState<Order | null>(null);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isCurrentlyFullscreen());
+  const [fullscreenPolicyBlocked, setFullscreenPolicyBlocked] = useState<boolean>(
+    () => !isFullscreenSupported()
+  );
+  const [hasEnteredFullscreenOnce, setHasEnteredFullscreenOnce] = useState<boolean>(() =>
+    isCurrentlyFullscreen()
+  );
+  const fullscreenSupported = useMemo(() => isFullscreenSupported(), []);
   const [orderGuideState, setOrderGuideState] = useState<OrderGuideState>(() =>
     loadOrInitOrderGuideState()
   );
@@ -239,10 +254,8 @@ export default function App() {
   const welcomePendingGestureRef = useRef(false);
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const mountTimestampRef = useRef<number>(Date.now());
-  const hasAttemptedAutoFullscreenRef = useRef<boolean>(
-    hasAttemptedFirstAccessFullscreen()
-  );
-  const userExitedFullscreenRef = useRef<boolean>(false);
+  const hasTriedInitialAutoFsRef = useRef<boolean>(false);
+  const pendingFullscreenPromiseRef = useRef<Promise<boolean> | null>(null);
 
   const isFirebaseAdmin = Boolean(
     firebaseUser?.email &&
@@ -335,82 +348,141 @@ export default function App() {
     setOrderGuideState(dismissOrderGuideState());
   };
 
-  // Pantau perubahan mode layar penuh & terapkan layar penuh otomatis pada akses pertama
+  const requestMandatoryFullscreen = useCallback(async (fromGesture = false) => {
+    if (isCurrentlyFullscreen()) {
+      setIsFullscreen(true);
+      setHasEnteredFullscreenOnce(true);
+      updateFullscreenDebugState({ isFullscreen: true, mandatoryLocked: false });
+      return true;
+    }
+
+    if (pendingFullscreenPromiseRef.current) {
+      return pendingFullscreenPromiseRef.current;
+    }
+
+    const promise = (async () => {
+      const result = await enterFullscreenWithStatus();
+      if (fromGesture && result.policyBlocked) {
+        setFullscreenPolicyBlocked(true);
+      }
+
+      const activeNow = isCurrentlyFullscreen();
+      setIsFullscreen(activeNow);
+      if (activeNow) {
+        setHasEnteredFullscreenOnce(true);
+        markFirstAccessFullscreenAttempted();
+      }
+      updateFullscreenDebugState({
+        isFullscreen: activeNow,
+        mandatoryLocked: !activeNow && !result.policyBlocked,
+      });
+      return activeNow;
+    })();
+
+    pendingFullscreenPromiseRef.current = promise;
+    try {
+      return await promise;
+    } finally {
+      if (pendingFullscreenPromiseRef.current === promise) {
+        pendingFullscreenPromiseRef.current = null;
+      }
+    }
+  }, []);
+
+  // Pantau mode layar penuh wajib: cegah keluar layar penuh & kunci kembali saat keluar
   useEffect(() => {
     let active = true;
+
     const syncFsState = () => {
       const current = isCurrentlyFullscreen();
       setIsFullscreen(current);
-      updateFullscreenDebugState({ isFullscreen: current });
+      if (current) {
+        setHasEnteredFullscreenOnce(true);
+        markFirstAccessFullscreenAttempted();
+        updateFullscreenDebugState({ isFullscreen: true, mandatoryLocked: false });
+      } else {
+        const prevReenter = window.__kayyisaFullscreenState?.reenterCount ?? 0;
+        updateFullscreenDebugState({
+          isFullscreen: false,
+          mandatoryLocked: fullscreenSupported && !fullscreenPolicyBlocked,
+          reenterCount: prevReenter + 1,
+        });
+      }
     };
 
     document.addEventListener('fullscreenchange', syncFsState);
     document.addEventListener('webkitfullscreenchange', syncFsState);
 
-    let cleanupGesture: (() => void) | undefined;
-
-    if (
-      shouldAttemptAutoFullscreen({
-        hasTriedInitial: hasAttemptedAutoFullscreenRef.current,
-        hasUserExited: userExitedFullscreenRef.current,
-        isAlreadyFullscreen: isCurrentlyFullscreen(),
-      })
-    ) {
-      hasAttemptedAutoFullscreenRef.current = true;
-      markFirstAccessFullscreenAttempted();
-
-      const runFirstAccessFullscreen = async () => {
-        const ok = await enterFullscreenSafe();
-        if (!active) return false;
-        const prevCount = window.__kayyisaFullscreenState?.autoTriedCount ?? 0;
-        updateFullscreenDebugState({
-          autoTriedCount: prevCount + 1,
-          lastAutoResult: ok,
-          isFullscreen: isCurrentlyFullscreen(),
+    if (!hasTriedInitialAutoFsRef.current && !isCurrentlyFullscreen()) {
+      hasTriedInitialAutoFsRef.current = true;
+      const userAct = (
+        navigator as Navigator & { userActivation?: { isActive?: boolean } }
+      ).userActivation;
+      const canTryWithoutGesture = !userAct || Boolean(userAct.isActive);
+      if (canTryWithoutGesture) {
+        void requestMandatoryFullscreen(false).then((ok) => {
+          if (!active) return;
+          const prevCount = window.__kayyisaFullscreenState?.autoTriedCount ?? 0;
+          updateFullscreenDebugState({
+            autoTriedCount: prevCount + 1,
+            lastAutoResult: ok,
+            isFullscreen: isCurrentlyFullscreen(),
+          });
         });
-        setIsFullscreen(isCurrentlyFullscreen());
-        return ok;
-      };
-
-      void runFirstAccessFullscreen().then((enteredImmediately) => {
-        if (!active || enteredImmediately || userExitedFullscreenRef.current) return;
-
-        // Browser modern sering mewajibkan gestur pengguna pertama untuk requestFullscreen:
-        // aktifkan otomatis saat interaksi pertama (baik admin maupun pelanggan).
-        const onFirstGesture = () => {
-          window.removeEventListener('pointerdown', onFirstGesture, true);
-          window.removeEventListener('keydown', onFirstGesture, true);
-          if (!active || userExitedFullscreenRef.current || isCurrentlyFullscreen()) return;
-          void runFirstAccessFullscreen();
-        };
-
-        window.addEventListener('pointerdown', onFirstGesture, true);
-        window.addEventListener('keydown', onFirstGesture, true);
-        cleanupGesture = () => {
-          window.removeEventListener('pointerdown', onFirstGesture, true);
-          window.removeEventListener('keydown', onFirstGesture, true);
-        };
-      });
+      }
     }
+
+    const onAnyGesture = () => {
+      if (!active || fullscreenPolicyBlocked || isCurrentlyFullscreen()) return;
+      void requestMandatoryFullscreen(true);
+    };
+
+    const onKeyDownCapture = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'F11') {
+        e.preventDefault();
+        e.stopPropagation();
+      }
+      if (!active || fullscreenPolicyBlocked || isCurrentlyFullscreen()) return;
+      if (e.key === 'Escape' || e.key === 'Enter' || e.key === ' ') {
+        void requestMandatoryFullscreen(true);
+      }
+    };
+
+    window.addEventListener('click', onAnyGesture, true);
+    window.addEventListener('touchend', onAnyGesture, true);
+    window.addEventListener('keydown', onKeyDownCapture, true);
 
     return () => {
       active = false;
-      cleanupGesture?.();
+      window.removeEventListener('click', onAnyGesture, true);
+      window.removeEventListener('touchend', onAnyGesture, true);
+      window.removeEventListener('keydown', onKeyDownCapture, true);
       document.removeEventListener('fullscreenchange', syncFsState);
       document.removeEventListener('webkitfullscreenchange', syncFsState);
     };
-  }, []);
+  }, [fullscreenPolicyBlocked, fullscreenSupported, requestMandatoryFullscreen]);
+
+  const showMandatoryFullscreenGate = resolveMandatoryFullscreenGate({
+    supported: fullscreenSupported,
+    policyBlocked: fullscreenPolicyBlocked,
+    isFullscreen,
+    isOpeningView: viewMode === 'opening',
+  });
+
+  useEffect(() => {
+    updateFullscreenDebugState({
+      isFullscreen,
+      mandatoryLocked: showMandatoryFullscreenGate,
+    });
+  }, [isFullscreen, showMandatoryFullscreenGate]);
 
   const handleToggleFullscreen = useCallback(() => {
-    if (isCurrentlyFullscreen()) {
-      userExitedFullscreenRef.current = true;
-    } else {
-      userExitedFullscreenRef.current = false;
-      hasAttemptedAutoFullscreenRef.current = true;
-      markFirstAccessFullscreenAttempted();
-    }
-    void toggleFullscreenSafe().then((nextActive) => {
+    void enforceFullscreenSafe().then((nextActive) => {
       setIsFullscreen(nextActive);
+      if (nextActive) {
+        setHasEnteredFullscreenOnce(true);
+        markFirstAccessFullscreenAttempted();
+      }
     });
   }, []);
 
@@ -438,7 +510,16 @@ export default function App() {
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  // Deteksi pesanan baru masuk / belum dikonfirmasi dan bunyikan nada notifikasi admin secara realtime
+  // Preload nada notifikasi custom & service worker saat admin masuk
+  useEffect(() => {
+    if (!isAdminLoggedIn) return;
+    void preloadCustomNotificationToneUrl();
+    if (getDeviceNotificationPermission() === 'granted') {
+      void registerNotificationServiceWorker();
+    }
+  }, [isAdminLoggedIn]);
+
+  // Deteksi pesanan baru masuk / belum dikonfirmasi dan bunyikan nada notifikasi + kirim notifikasi device admin secara realtime
   useEffect(() => {
     if (knownOrderIdsRef.current === null) {
       knownOrderIdsRef.current = new Set(orders.map((o) => o.id));
@@ -463,12 +544,23 @@ export default function App() {
     });
 
     if (hasFreshOrder) {
+      const latestOrder = newUnconfirmedOrders[0];
       playOrderNotificationSound({
         orderCount: newUnconfirmedOrders.length,
-        latestOrderNumber: newUnconfirmedOrders[0]?.orderNumber,
+        latestOrderNumber: latestOrder?.orderNumber,
       });
+      if (latestOrder) {
+        void sendDeviceOrderNotification({
+          title:
+            newUnconfirmedOrders.length > 1
+              ? `${newUnconfirmedOrders.length} Pesanan Baru Masuk — ${settings.storeName}`
+              : `Pesanan Baru Masuk — ${settings.storeName}`,
+          body: `${latestOrder.orderNumber} · ${latestOrder.customerName} (${formatRupiah(latestOrder.totalAmount)})`,
+          orderNumber: latestOrder.orderNumber,
+        });
+      }
     }
-  }, [orders, isAdminLoggedIn]);
+  }, [orders, isAdminLoggedIn, settings.storeName]);
 
   useEffect(() => {
     document.title = `${settings.storeName} — Jajanan Kekinian & Pemesanan Online`;
@@ -1722,7 +1814,14 @@ export default function App() {
       <AnimatedBackground />
 
       {viewMode === 'opening' && (
-        <OpeningAnimation settings={settings} onComplete={handleOpeningComplete} />
+        <OpeningAnimation
+          settings={settings}
+          isFullscreen={isFullscreen}
+          onInteract={() => {
+            void requestMandatoryFullscreen(true);
+          }}
+          onComplete={handleOpeningComplete}
+        />
       )}
 
       {viewMode === 'auth' && (
@@ -1927,6 +2026,15 @@ export default function App() {
         isOpen={Boolean(loadingMessage)}
         message={loadingMessage || ''}
         settings={settings}
+      />
+
+      <MandatoryFullscreenGate
+        isOpen={showMandatoryFullscreenGate}
+        hasPreviouslyEntered={hasEnteredFullscreenOnce}
+        settings={settings}
+        onEnterFullscreen={() => {
+          void requestMandatoryFullscreen(true);
+        }}
       />
     </>
   );
