@@ -9,6 +9,7 @@ import type {
   OrderGuideState,
   OrderItem,
   OrderType,
+  PaymentMethod,
   PeriodFilter,
   Product,
   ProductCategory,
@@ -466,9 +467,14 @@ export function mergeStoreSettingsSafely(
     ? prevAnnouncements ?? remAnnouncements ?? []
     : remAnnouncements ?? prevAnnouncements ?? [];
 
+  const prevTone = prev.customNotificationTone;
+  const remTone = remote.customNotificationTone;
+  const mergedTone = preferLocal ? prevTone ?? remTone : remTone ?? prevTone;
+
   return {
     ...base,
     customLogoUrl: safeLogo,
+    customNotificationTone: mergedTone,
     updatedAt: resolvedUpdatedAt,
     rewardSettings: mergedReward,
     announcements: mergedAnnouncements,
@@ -500,7 +506,15 @@ export function hasStoreSettingsChanged(a: StoreSettings, b: StoreSettings): boo
   if (a.customLogoUrl !== b.customLogoUrl) return true;
   if (a.waOpeningTemplate !== b.waOpeningTemplate) return true;
   if (a.waClosingTemplate !== b.waClosingTemplate) return true;
+  if ((a.waAdminOpeningTemplate || '') !== (b.waAdminOpeningTemplate || '')) return true;
+  if ((a.waAdminClosingTemplate || '') !== (b.waAdminClosingTemplate || '')) return true;
   if ((a.updatedAt || '') !== (b.updatedAt || '')) return true;
+  if (
+    JSON.stringify(a.customNotificationTone || null) !==
+    JSON.stringify(b.customNotificationTone || null)
+  ) {
+    return true;
+  }
   if (JSON.stringify(a.rewardSettings || null) !== JSON.stringify(b.rewardSettings || null)) {
     return true;
   }
@@ -690,6 +704,188 @@ export function buildWhatsAppReceiptText(order: Order, settings: StoreSettings):
   lines.push('', closing);
 
   return lines.join('\n');
+}
+
+function interpolateAdminWaTemplate(
+  template: string,
+  order: Order,
+  settings: StoreSettings,
+  deliveryStatusText: string
+): string {
+  return template
+    .replace(/\{customerName\}/gi, order.customerName)
+    .replace(/\{storeName\}/gi, settings.storeName)
+    .replace(/\{orderNumber\}/gi, order.orderNumber)
+    .replace(/\{orderType\}/gi, order.orderType)
+    .replace(/\{totalAmount\}/gi, formatRupiah(order.totalAmount))
+    .replace(/\{deliveryStatusText\}/gi, deliveryStatusText);
+}
+
+export function buildAdminWhatsAppOrderText(
+  order: Order,
+  settings: StoreSettings
+): string {
+  const deliveryStatusText =
+    order.orderType === 'Antar ke Alamat'
+      ? 'siap diantar ke alamat Anda'
+      : 'sudah bisa dijemput di kedai';
+
+  const defaultOpening =
+    'Halo Kak *{customerName}*, kabar baik dari *{storeName}*! Pesanan Anda *{orderNumber}* sudah selesai disiapkan dan *{deliveryStatusText}*.';
+  const defaultClosing =
+    'Terima kasih sudah berbelanja di *Kedai Jajanan Kayyisa*! Kabari kami jika ada catatan tambahan ya.';
+
+  const openingRaw = (settings.waAdminOpeningTemplate || '').trim() || defaultOpening;
+  const closingRaw = (settings.waAdminClosingTemplate || '').trim() || defaultClosing;
+
+  const opening = interpolateAdminWaTemplate(
+    openingRaw,
+    order,
+    settings,
+    deliveryStatusText
+  );
+  const closing = interpolateAdminWaTemplate(
+    closingRaw,
+    order,
+    settings,
+    deliveryStatusText
+  );
+
+  const itemLines = order.items
+    .map(
+      (item, index) =>
+        `${index + 1}. ${item.name} (${item.quantity}x ${formatRupiah(item.price)}) = *${formatRupiah(
+          item.price * item.quantity
+        )}*`
+    )
+    .join('\n');
+
+  const lines = [
+    opening,
+    '',
+    `*Status Pesanan:* Selesai (${order.orderType === 'Antar ke Alamat' ? 'Siap Diantar' : 'Siap Dijemput'})`,
+    `*No. Order:* ${order.orderNumber}`,
+    `*Waktu Order:* ${formatDateTime(order.createdAt)}`,
+    `*Nama Pemesan:* ${order.customerName}`,
+    `*Tipe Pesanan:* ${order.orderType}`,
+  ];
+
+  if (order.orderType === 'Antar ke Alamat' && order.deliveryAddress.trim()) {
+    lines.push(`*Alamat Antar:* ${order.deliveryAddress.trim()}`);
+  } else if (settings.address.trim()) {
+    lines.push(`*Lokasi Penjemputan:* ${settings.address.trim()}`);
+  }
+
+  lines.push(
+    `*Metode Pembayaran:* ${order.paymentMethod}`,
+    '',
+    '*Rincian Pesanan:*',
+    itemLines,
+    '',
+    `*Total Tagihan:* ${formatRupiah(order.totalAmount)}`
+  );
+
+  if (order.notes.trim()) {
+    lines.push(`*Catatan:* ${order.notes.trim()}`);
+  }
+
+  lines.push('', closing);
+
+  return lines.join('\n');
+}
+
+export function buildBackdatedOrderTimestamp(
+  dateKey: string,
+  now: Date = new Date()
+): { createdAt: string; orderNumberDate: Date } {
+  const todayKey = toLocalDateKey(now);
+  const cleanKey = String(dateKey || '').trim();
+  if (!cleanKey || cleanKey === todayKey || !/^\d{4}-\d{2}-\d{2}$/.test(cleanKey)) {
+    return {
+      createdAt: now.toISOString(),
+      orderNumberDate: now,
+    };
+  }
+
+  const [yStr, mStr, dStr] = cleanKey.split('-');
+  const year = Number(yStr);
+  const month = Number(mStr);
+  const day = Number(dStr);
+  if (!year || !month || !day) {
+    return {
+      createdAt: now.toISOString(),
+      orderNumberDate: now,
+    };
+  }
+
+  const targetDate = new Date(
+    year,
+    month - 1,
+    day,
+    now.getHours(),
+    now.getMinutes(),
+    now.getSeconds(),
+    now.getMilliseconds()
+  );
+
+  if (Number.isNaN(targetDate.getTime())) {
+    return {
+      createdAt: now.toISOString(),
+      orderNumberDate: now,
+    };
+  }
+
+  return {
+    createdAt: targetDate.toISOString(),
+    orderNumberDate: targetDate,
+  };
+}
+
+export function canCustomerEditOrder(order: Pick<Order, 'status'>): boolean {
+  return order.status === 'Menunggu Konfirmasi';
+}
+
+export function applyCustomerOrderEdits(
+  existingOrder: Order,
+  nextItems: OrderItem[],
+  edits: {
+    orderType: OrderType;
+    deliveryAddress: string;
+    paymentMethod: PaymentMethod;
+    notes: string;
+  },
+  nowIso: string = new Date().toISOString()
+): Order {
+  const sanitizedItems = nextItems
+    .filter((item) => item && item.quantity > 0)
+    .map((item) => ({
+      ...item,
+      quantity: Math.max(1, Math.round(item.quantity)),
+      price: Math.max(0, Math.round(item.price)),
+      costPrice: Math.max(0, Math.round(item.costPrice)),
+    }));
+
+  const totalAmount = sanitizedItems.reduce(
+    (sum, item) => sum + item.price * item.quantity,
+    0
+  );
+  const totalCost = sanitizedItems.reduce(
+    (sum, item) => sum + item.costPrice * item.quantity,
+    0
+  );
+
+  return {
+    ...existingOrder,
+    items: sanitizedItems,
+    totalAmount,
+    totalCost,
+    orderType: edits.orderType,
+    deliveryAddress:
+      edits.orderType === 'Antar ke Alamat' ? edits.deliveryAddress.trim() : '',
+    paymentMethod: edits.paymentMethod,
+    notes: edits.notes.trim(),
+    updatedAt: getNextMonotonicTimestamp(existingOrder.updatedAt, new Date(nowIso)),
+  };
 }
 
 export function buildWhatsAppUrl(phone: string, text: string): string {

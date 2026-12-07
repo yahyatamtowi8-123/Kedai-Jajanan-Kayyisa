@@ -50,6 +50,10 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   customLogoUrl: '',
   waOpeningTemplate: 'Halo *Kedai Jajanan Kayyisa*! Saya ingin pesan jajanan berikut:',
   waClosingTemplate: 'Terima kasih banyak! Mohon konfirmasi total dan estimasi siapnya ya.',
+  waAdminOpeningTemplate:
+    'Halo Kak *{customerName}*, kabar baik dari *{storeName}*! Pesanan Anda *{orderNumber}* sudah selesai disiapkan dan *{deliveryStatusText}*.',
+  waAdminClosingTemplate:
+    'Terima kasih sudah berbelanja di *Kedai Jajanan Kayyisa*! Kabari kami jika ada catatan tambahan ya.',
   rewardSettings: DEFAULT_REWARD_SETTINGS,
   spreadsheetConfig: DEFAULT_SPREADSHEET_CONFIG,
   announcements: [],

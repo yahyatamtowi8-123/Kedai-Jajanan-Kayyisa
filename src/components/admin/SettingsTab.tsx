@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState, type ChangeEvent, type FormEvent 
 import type { User } from 'firebase/auth';
 import {
   Award,
+  Bell,
+  BellRing,
   CheckCircle2,
   Cloud,
   Copy,
@@ -14,12 +16,17 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  Music2,
+  Play,
   Plus,
   RefreshCw,
   RotateCcw,
   Save,
+  Smartphone,
   Store,
   Upload,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import {
@@ -55,12 +62,29 @@ import {
   syncRewardPrizesCount,
   validateBackupPayload,
 } from '../../utils/business';
+import {
+  clearCustomNotificationTone,
+  formatAudioFileSize,
+  getCustomNotificationToneMeta,
+  getDeviceNotificationPermission,
+  isDeviceNotificationEnabled,
+  requestDeviceNotificationPermission,
+  saveCustomNotificationTone,
+  setDeviceNotificationEnabled,
+  type CustomNotificationToneMeta,
+  type DeviceNotificationPermissionState,
+} from '../../utils/deviceNotifications';
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey } from '../../utils/format';
 import { buildNetlifyEnvConfig } from '../../utils/syncStatus';
+import {
+  isNotificationSoundMuted,
+  playOrderNotificationSound,
+  setNotificationSoundMuted,
+} from '../../utils/voice';
 import { BrandLogo } from '../BrandLogo';
 import { GoogleSheetsPanel } from './GoogleSheetsPanel';
 
-type SettingsSubTab = 'store' | 'reward' | 'cloud' | 'account';
+type SettingsSubTab = 'store' | 'notifications' | 'reward' | 'cloud' | 'account';
 
 interface SettingsTabProps {
   settings: StoreSettings;
@@ -94,7 +118,8 @@ const SUB_TABS: Array<{
   shortLabel: string;
   icon: typeof Store;
 }> = [
-  { id: 'store', label: 'Toko & Logo', shortLabel: 'Toko', icon: Store },
+  { id: 'store', label: 'Toko & WA', shortLabel: 'Toko', icon: Store },
+  { id: 'notifications', label: 'Notifikasi & Nada', shortLabel: 'Nada', icon: BellRing },
   { id: 'reward', label: 'Reward Pelanggan', shortLabel: 'Reward', icon: Gift },
   { id: 'cloud', label: 'Cloud & Spreadsheet', shortLabel: 'Cloud', icon: Database },
   { id: 'account', label: 'Akun & Backup', shortLabel: 'Akun', icon: KeyRound },
@@ -140,6 +165,29 @@ export function SettingsTab({
   const [cloudBusy, setCloudBusy] = useState(false);
   const [prizeOptionDrafts, setPrizeOptionDrafts] = useState<Record<number, string>>({});
 
+  const [notifPermission, setNotifPermission] = useState<DeviceNotificationPermissionState>(() =>
+    getDeviceNotificationPermission()
+  );
+  const [deviceNotifEnabled, setDeviceNotifEnabled] = useState<boolean>(() =>
+    isDeviceNotificationEnabled()
+  );
+  const [notifSoundMuted, setNotifSoundMuted] = useState<boolean>(() =>
+    isNotificationSoundMuted()
+  );
+  const [customToneMeta, setCustomToneMeta] = useState<CustomNotificationToneMeta | null>(() => {
+    const cloudTone = settings.customNotificationTone;
+    if (cloudTone?.dataUrl) {
+      return {
+        fileName: cloudTone.fileName || 'nada-custom',
+        mimeType: cloudTone.mimeType || 'audio/mpeg',
+        sizeBytes: cloudTone.sizeBytes || 0,
+        updatedAt: cloudTone.updatedAt,
+      };
+    }
+    return getCustomNotificationToneMeta();
+  });
+  const [notifBusy, setNotifBusy] = useState(false);
+
   const isStoreDirtyRef = useRef(false);
   const isRewardDirtyRef = useRef(false);
   const isSheetDirtyRef = useRef(false);
@@ -162,6 +210,22 @@ export function SettingsTab({
       });
     }
   }, [settings]);
+
+  useEffect(() => {
+    const cloudTone = settings.customNotificationTone;
+    if (cloudTone?.dataUrl) {
+      setCustomToneMeta({
+        fileName: cloudTone.fileName || 'nada-custom',
+        mimeType: cloudTone.mimeType || 'audio/mpeg',
+        sizeBytes: cloudTone.sizeBytes || 0,
+        updatedAt: cloudTone.updatedAt,
+      });
+    } else if (cloudTone && !cloudTone.dataUrl && cloudTone.updatedAt) {
+      setCustomToneMeta(null);
+    } else {
+      setCustomToneMeta(getCustomNotificationToneMeta());
+    }
+  }, [settings.customNotificationTone]);
 
   useEffect(() => {
     setAuthForm(credentials);
@@ -189,7 +253,119 @@ export function SettingsTab({
       ? sheetForm
       : settings.spreadsheetConfig || sheetForm,
     announcements: settings.announcements || [],
+    customNotificationTone: settings.customNotificationTone,
   });
+
+  const handleConnectDeviceNotification = async () => {
+    setNotifBusy(true);
+    try {
+      const res = await requestDeviceNotificationPermission();
+      setNotifPermission(res.permission);
+      setDeviceNotifEnabled(res.enabled);
+      setFeedback({
+        type: res.enabled ? 'ok' : 'err',
+        text: res.message,
+      });
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
+  const handleToggleDeviceNotif = () => {
+    const next = !deviceNotifEnabled;
+    setDeviceNotificationEnabled(next);
+    setDeviceNotifEnabled(next);
+    showSuccess(
+      next
+        ? 'Popup notifikasi device diaktifkan.'
+        : 'Popup notifikasi device dijeda sementara.'
+    );
+  };
+
+  const handleToggleSoundMute = () => {
+    const nextMuted = !notifSoundMuted;
+    setNotificationSoundMuted(nextMuted);
+    setNotifSoundMuted(nextMuted);
+    showSuccess(
+      nextMuted
+        ? 'Suara notifikasi di perangkat ini dibisukan sementara.'
+        : 'Suara notifikasi diaktifkan kembali.'
+    );
+  };
+
+  const handleTestNotificationTone = () => {
+    playOrderNotificationSound({
+      force: true,
+      orderCount: 1,
+      latestOrderNumber: 'TEST-01',
+    });
+    showSuccess('Memutar pratinjau nada notifikasi aktif...');
+  };
+
+  const handleUploadCustomTone = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setNotifBusy(true);
+    try {
+      const res = await saveCustomNotificationTone(file);
+      if (!res.ok) {
+        setFeedback({ type: 'err', text: res.error });
+        return;
+      }
+
+      setCustomToneMeta(res.meta);
+
+      if (res.syncedTone) {
+        const nextSettings: StoreSettings = {
+          ...resolveStoreSlice(),
+          ...resolveOtherSlices(),
+          customNotificationTone: res.syncedTone,
+          updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
+        };
+        setStoreForm(nextSettings);
+        onSaveSettings(nextSettings);
+        showSuccess(
+          res.compactedForCloud
+            ? `Nada "${res.meta.fileName}" berhasil dipasang & dioptimalkan agar otomatis tersinkron ke semua perangkat!`
+            : `Nada "${res.meta.fileName}" berhasil dipasang & otomatis diterapkan di semua perangkat!`
+        );
+      } else {
+        showSuccess(
+          `Nada "${res.meta.fileName}" aktif di perangkat ini. Gunakan audio berdurasi pendek (< 5 detik / < 300 KB) agar dapat tersinkron otomatis ke perangkat lain.`
+        );
+      }
+    } finally {
+      setNotifBusy(false);
+    }
+  };
+
+  const handleResetCustomTone = async () => {
+    setNotifBusy(true);
+    try {
+      await clearCustomNotificationTone();
+      setCustomToneMeta(null);
+      const resetMarker = {
+        fileName: '',
+        mimeType: 'audio/mpeg',
+        sizeBytes: 0,
+        dataUrl: '',
+        updatedAt: new Date().toISOString(),
+      };
+      const nextSettings: StoreSettings = {
+        ...resolveStoreSlice(),
+        ...resolveOtherSlices(),
+        customNotificationTone: resetMarker,
+        updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
+      };
+      setStoreForm(nextSettings);
+      onSaveSettings(nextSettings);
+      showSuccess('Nada notifikasi dikembalikan ke Nada Bawaan Keras (Gojek) di semua perangkat.');
+    } finally {
+      setNotifBusy(false);
+    }
+  };
 
   const handleLogoFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -252,14 +428,16 @@ export function SettingsTab({
       address: storeForm.address.trim().slice(0, 250),
       whatsappNumber: normalizeWhatsAppNumber(storeForm.whatsappNumber).slice(0, 20),
       customLogoUrl: storeForm.customLogoUrl.trim().slice(0, 150000),
-      waOpeningTemplate: storeForm.waOpeningTemplate.trim().slice(0, 300),
-      waClosingTemplate: storeForm.waClosingTemplate.trim().slice(0, 300),
+      waOpeningTemplate: storeForm.waOpeningTemplate.trim().slice(0, 350),
+      waClosingTemplate: storeForm.waClosingTemplate.trim().slice(0, 350),
+      waAdminOpeningTemplate: (storeForm.waAdminOpeningTemplate || '').trim().slice(0, 350),
+      waAdminClosingTemplate: (storeForm.waAdminClosingTemplate || '').trim().slice(0, 350),
       ...resolveOtherSlices(),
       updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(cleaned);
     onSaveSettings(cleaned);
-    showSuccess('Identitas toko, logo, dan konfigurasi WhatsApp berhasil disimpan permanen.');
+    showSuccess('Identitas toko, logo, dan template WhatsApp pembeli & admin berhasil disimpan permanen.');
   };
 
   const handleWinnerCountChange = (count: number) => {
@@ -628,7 +806,7 @@ export function SettingsTab({
       <div
         role="tablist"
         aria-label="Sub menu pengaturan"
-        className="grid grid-cols-4 gap-1.5 p-1.5 rounded-2xl bg-white/95 border border-pink-100 shadow-xs"
+        className="grid grid-cols-2 sm:grid-cols-5 gap-1.5 p-1.5 rounded-2xl bg-white/95 border border-pink-100 shadow-xs"
       >
         {SUB_TABS.map((tab) => {
           const Icon = tab.icon;
@@ -811,39 +989,105 @@ export function SettingsTab({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-pink-100">
-            <div>
-              <label htmlFor="set-wa-open" className="block text-xs font-medium text-slate-700 mb-1">
-                Template Pembuka Struk WhatsApp
-              </label>
-              <textarea
-                id="set-wa-open"
-                rows={2}
-                maxLength={300}
-                value={storeForm.waOpeningTemplate}
-                onChange={(e) => {
-                  isStoreDirtyRef.current = true;
-                  setStoreForm({ ...storeForm, waOpeningTemplate: e.target.value });
-                }}
-                className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs"
-              />
+          <div className="space-y-5 pt-3 border-t border-pink-100">
+            <div className="rounded-2xl border border-pink-100 bg-[#FDF2F8]/40 p-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-[#231521]">
+                  Template WhatsApp Pembeli (Saat Checkout)
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Digunakan oleh pelanggan ketika mengirim rincian pesanannya ke WhatsApp toko.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="set-wa-open" className="block text-xs font-medium text-slate-700 mb-1">
+                    Pembuka WhatsApp Pembeli
+                  </label>
+                  <textarea
+                    id="set-wa-open"
+                    rows={2}
+                    maxLength={350}
+                    value={storeForm.waOpeningTemplate}
+                    onChange={(e) => {
+                      isStoreDirtyRef.current = true;
+                      setStoreForm({ ...storeForm, waOpeningTemplate: e.target.value });
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="set-wa-close" className="block text-xs font-medium text-slate-700 mb-1">
+                    Penutup WhatsApp Pembeli
+                  </label>
+                  <textarea
+                    id="set-wa-close"
+                    rows={2}
+                    maxLength={350}
+                    value={storeForm.waClosingTemplate}
+                    onChange={(e) => {
+                      isStoreDirtyRef.current = true;
+                      setStoreForm({ ...storeForm, waClosingTemplate: e.target.value });
+                    }}
+                    className="w-full px-3.5 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                  />
+                </div>
+              </div>
             </div>
 
-            <div>
-              <label htmlFor="set-wa-close" className="block text-xs font-medium text-slate-700 mb-1">
-                Template Penutup Struk WhatsApp
-              </label>
-              <textarea
-                id="set-wa-close"
-                rows={2}
-                maxLength={300}
-                value={storeForm.waClosingTemplate}
-                onChange={(e) => {
-                  isStoreDirtyRef.current = true;
-                  setStoreForm({ ...storeForm, waClosingTemplate: e.target.value });
-                }}
-                className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-xs"
-              />
+            <div className="rounded-2xl border border-emerald-200 bg-emerald-50/40 p-4 space-y-3">
+              <div>
+                <h3 className="text-xs font-bold text-[#231521]">
+                  Template WhatsApp Admin (Pesanan Selesai / Siap Diantar &amp; Dijemput)
+                </h3>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Dipakai saat admin mengirim pesan ke pelanggan bahwa pesanan selesai &amp; siap diantar atau sudah bisa dijemput. Variabel tersedia:{' '}
+                  <code className="font-mono text-pink-700">{'{customerName}'}</code>,{' '}
+                  <code className="font-mono text-pink-700">{'{storeName}'}</code>,{' '}
+                  <code className="font-mono text-pink-700">{'{orderNumber}'}</code>,{' '}
+                  <code className="font-mono text-pink-700">{'{deliveryStatusText}'}</code>.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="set-wa-admin-open" className="block text-xs font-medium text-slate-700 mb-1">
+                    Pembuka WhatsApp Admin
+                  </label>
+                  <textarea
+                    id="set-wa-admin-open"
+                    data-testid="settings-wa-admin-open"
+                    rows={3}
+                    maxLength={350}
+                    value={storeForm.waAdminOpeningTemplate || ''}
+                    onChange={(e) => {
+                      isStoreDirtyRef.current = true;
+                      setStoreForm({ ...storeForm, waAdminOpeningTemplate: e.target.value });
+                    }}
+                    placeholder="Halo Kak *{customerName}*, pesanan *{orderNumber}* sudah selesai dan *{deliveryStatusText}*."
+                    className="w-full px-3.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="set-wa-admin-close" className="block text-xs font-medium text-slate-700 mb-1">
+                    Penutup WhatsApp Admin
+                  </label>
+                  <textarea
+                    id="set-wa-admin-close"
+                    data-testid="settings-wa-admin-close"
+                    rows={3}
+                    maxLength={350}
+                    value={storeForm.waAdminClosingTemplate || ''}
+                    onChange={(e) => {
+                      isStoreDirtyRef.current = true;
+                      setStoreForm({ ...storeForm, waAdminClosingTemplate: e.target.value });
+                    }}
+                    placeholder="Terima kasih sudah berbelanja di *{storeName}*!"
+                    className="w-full px-3.5 py-2 rounded-xl border border-emerald-200 bg-white text-xs"
+                  />
+                </div>
+              </div>
             </div>
           </div>
 
@@ -857,6 +1101,162 @@ export function SettingsTab({
             </button>
           </div>
         </form>
+      )}
+
+      {/* SUB-MENU 2: Pengaturan Notifikasi Device & Nada Pesanan (Tersinkron Lintas Perangkat) */}
+      {subTab === 'notifications' && (
+        <section
+          data-testid="settings-notifications-panel"
+          className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-5"
+        >
+          <div>
+            <h2 className="font-display text-base font-bold text-[#231521] flex items-center gap-2">
+              <BellRing className="w-4 h-4 text-pink-600" />
+              <span>Notifikasi Device &amp; Nada Pesanan Masuk</span>
+            </h2>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Hubungkan notifikasi sistem perangkat dan atur nada dering pesanan masuk. Nada custom yang diunggah otomatis tersinkron ke seluruh perangkat admin lainnya.
+            </p>
+          </div>
+
+          {/* Kartu Izin Notifikasi Device */}
+          <div className="rounded-2xl border border-pink-100 bg-[#FDF2F8]/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="space-y-1">
+              <p className="text-xs font-bold text-[#231521] flex items-center gap-1.5">
+                <Smartphone className="w-4 h-4 text-pink-600" />
+                <span>Status Izin Notifikasi Device</span>
+              </p>
+              <p className="text-xs text-slate-600">
+                {notifPermission === 'granted'
+                  ? deviceNotifEnabled
+                    ? 'Terhubung — popup notifikasi pesanan baru tampil di perangkat ini.'
+                    : 'Izin tersedia, namun popup notifikasi sedang dijeda sementara.'
+                  : notifPermission === 'denied'
+                  ? 'Izin notifikasi diblokir browser. Buka pengaturan situs browser untuk mengizinkan.'
+                  : notifPermission === 'unsupported'
+                  ? 'Browser ini tidak mendukung Web Notification API.'
+                  : 'Belum terhubung. Klik Hubungkan Device untuk menerima popup notifikasi pesanan masuk.'}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              {notifPermission !== 'granted' ? (
+                <button
+                  type="button"
+                  disabled={notifBusy || notifPermission === 'unsupported'}
+                  onClick={() => void handleConnectDeviceNotification()}
+                  data-testid="settings-connect-device-notif"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105 disabled:opacity-50"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>Hubungkan Device</span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleToggleDeviceNotif}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                    deviceNotifEnabled
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                      : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                  }`}
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>{deviceNotifEnabled ? 'Popup Device Aktif' : 'Popup Device Dijeda'}</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={handleToggleSoundMute}
+                className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
+                  notifSoundMuted
+                    ? 'border-rose-200 bg-rose-50 text-rose-700'
+                    : 'border-pink-200 bg-white text-pink-700 hover:bg-pink-50'
+                }`}
+              >
+                {notifSoundMuted ? (
+                  <>
+                    <VolumeX className="w-3.5 h-3.5" />
+                    <span>Suara Bisukan</span>
+                  </>
+                ) : (
+                  <>
+                    <Volume2 className="w-3.5 h-3.5" />
+                    <span>Suara Aktif</span>
+                  </>
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleTestNotificationTone}
+                data-testid="settings-test-tone-btn"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-pink-50"
+              >
+                <Play className="w-3.5 h-3.5" />
+                <span>Tes Nada</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Pengaturan Nada Custom Lintas Perangkat */}
+          <div className="rounded-2xl border border-pink-200 bg-white p-4 space-y-3">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-1">
+                <p className="text-xs font-bold text-[#231521] flex items-center gap-1.5">
+                  <Music2 className="w-4 h-4 text-pink-600" />
+                  <span>Nada Notifikasi Aktif</span>
+                </p>
+                {customToneMeta ? (
+                  <p className="text-xs text-emerald-700 font-semibold">
+                    Audio Custom: {customToneMeta.fileName} (
+                    {formatAudioFileSize(customToneMeta.sizeBytes)})
+                    {settings.customNotificationTone?.dataUrl
+                      ? ' · Tersinkron ke semua perangkat'
+                      : ' · Tersimpan lokal'}
+                  </p>
+                ) : (
+                  <p className="text-xs text-slate-600">
+                    Memakai <strong>Nada Bawaan Keras (Gaya Gojek)</strong> — fanfare ganda lantang otomatis saat pesanan baru masuk.
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold cursor-pointer hover:brightness-105 transition-all">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{notifBusy ? 'Memproses...' : 'Upload Nada'}</span>
+                  <input
+                    type="file"
+                    accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
+                    disabled={notifBusy}
+                    onChange={(e) => void handleUploadCustomTone(e)}
+                    data-testid="settings-upload-tone-input"
+                    className="sr-only"
+                  />
+                </label>
+
+                {customToneMeta && (
+                  <button
+                    type="button"
+                    disabled={notifBusy}
+                    onClick={() => void handleResetCustomTone()}
+                    data-testid="settings-reset-tone-btn"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Pakai Bawaan Gojek</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <p className="text-[11px] text-slate-500">
+              Format yang didukung: MP3, WAV, OGG, M4A, AAC (maks. 5 MB). Nada pendek (&le; 5,5 detik) otomatis dikompresi ringan &amp; disinkronkan via cloud ke semua tablet/HP admin yang membuka aplikasi.
+            </p>
+          </div>
+        </section>
       )}
 
       {/* SUB-MENU 2: Pengaturan Reward Pelanggan */}

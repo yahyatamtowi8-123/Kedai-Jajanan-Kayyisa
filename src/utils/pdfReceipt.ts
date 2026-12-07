@@ -1,9 +1,70 @@
 import { jsPDF } from 'jspdf';
+import { DEFAULT_KAYYISA_LOGO_URL, sanitizeLogoUrl } from '../components/BrandLogo';
 import type { Expense, Order, StoreSettings } from '../types';
 import type { FinancialSummary } from './business';
 import { formatDateTime, formatRupiah, formatShortDate, toLocalDateKey } from './format';
 
-export function downloadOrderReceiptPdf(order: Order, settings: StoreSettings): void {
+async function loadLogoAsJpegDataUrl(src: string): Promise<string | null> {
+  if (typeof window === 'undefined' || !src) return null;
+  if (src.startsWith('data:image/jpeg') || src.startsWith('data:image/jpg')) {
+    return src;
+  }
+
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    let settled = false;
+    const done = (val: string | null) => {
+      if (settled) return;
+      settled = true;
+      resolve(val);
+    };
+    const timer = window.setTimeout(() => done(null), 1500);
+
+    img.onload = () => {
+      window.clearTimeout(timer);
+      try {
+        const size = 192;
+        const canvas = document.createElement('canvas');
+        canvas.width = size;
+        canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          done(null);
+          return;
+        }
+        ctx.fillStyle = '#FFFFFF';
+        ctx.fillRect(0, 0, size, size);
+        const minSide = Math.min(img.width || size, img.height || size);
+        const sx = ((img.width || size) - minSide) / 2;
+        const sy = ((img.height || size) - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        done(canvas.toDataURL('image/jpeg', 0.9));
+      } catch {
+        done(null);
+      }
+    };
+    img.onerror = () => {
+      window.clearTimeout(timer);
+      done(null);
+    };
+    img.src = src;
+  });
+}
+
+async function resolveReceiptLogoDataUrl(settings: StoreSettings): Promise<string | null> {
+  const custom = sanitizeLogoUrl(settings.customLogoUrl);
+  if (custom) {
+    const loaded = await loadLogoAsJpegDataUrl(custom);
+    if (loaded) return loaded;
+  }
+  return loadLogoAsJpegDataUrl(DEFAULT_KAYYISA_LOGO_URL);
+}
+
+export async function downloadOrderReceiptPdf(
+  order: Order,
+  settings: StoreSettings
+): Promise<void> {
   const doc = new jsPDF({
     orientation: 'portrait',
     unit: 'mm',
@@ -13,24 +74,54 @@ export function downloadOrderReceiptPdf(order: Order, settings: StoreSettings): 
   const pageWidth = doc.internal.pageSize.getWidth();
   const margin = 12;
   const contentWidth = pageWidth - margin * 2;
-  let y = 14;
+  let y = 13;
 
-  // Header Pink Fanta Banner
+  // Kop Struk Pink Fanta Banner + Logo Kedai Jajanan Kayyisa
+  const headerH = 26;
   doc.setFillColor(253, 242, 248);
-  doc.roundedRect(margin, y - 5, contentWidth, 22, 3, 3, 'F');
+  doc.roundedRect(margin, y - 4, contentWidth, headerH, 3, 3, 'F');
+  doc.setDrawColor(244, 114, 182);
+  doc.roundedRect(margin, y - 4, contentWidth, headerH, 3, 3, 'S');
+
+  const logoDataUrl = await resolveReceiptLogoDataUrl(settings);
+  const logoSize = 18;
+  const logoX = margin + 4;
+  const logoY = y;
+
+  if (logoDataUrl) {
+    doc.setFillColor(255, 255, 255);
+    doc.roundedRect(logoX - 0.6, logoY - 0.6, logoSize + 1.2, logoSize + 1.2, 2.2, 2.2, 'F');
+    doc.addImage(logoDataUrl, 'JPEG', logoX, logoY, logoSize, logoSize);
+  } else {
+    doc.setFillColor(236, 72, 153);
+    doc.roundedRect(logoX, logoY, logoSize, logoSize, 3, 3, 'F');
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(12);
+    doc.setTextColor(255, 255, 255);
+    doc.text('KJ', logoX + logoSize / 2, logoY + 11.5, { align: 'center' });
+  }
+
+  const textStartX = logoX + logoSize + 5;
+  const textMaxW = contentWidth - (logoSize + 12);
 
   doc.setFont('helvetica', 'bold');
-  doc.setFontSize(14);
+  doc.setFontSize(13.5);
   doc.setTextColor(190, 24, 93);
-  doc.text(settings.storeName, pageWidth / 2, y + 3, { align: 'center' });
+  doc.text(settings.storeName || 'Kedai Jajanan Kayyisa', textStartX, y + 6, {
+    maxWidth: textMaxW,
+  });
 
   doc.setFont('helvetica', 'normal');
-  doc.setFontSize(8.5);
+  doc.setFontSize(8);
   doc.setTextColor(71, 85, 105);
-  const addressLines = doc.splitTextToSize(settings.address || '', contentWidth - 10);
-  doc.text(addressLines, pageWidth / 2, y + 9, { align: 'center' });
+  const subtitleText = [settings.tagline, settings.address]
+    .map((s) => (s || '').trim())
+    .filter(Boolean)
+    .join(' · ');
+  const addressLines = doc.splitTextToSize(subtitleText || settings.address || '', textMaxW);
+  doc.text(addressLines.slice(0, 2), textStartX, y + 11.5);
 
-  y += 24;
+  y += headerH + 2;
 
   // Garis pemisah
   doc.setDrawColor(244, 114, 182);

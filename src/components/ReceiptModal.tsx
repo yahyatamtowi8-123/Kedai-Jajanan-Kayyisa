@@ -2,8 +2,13 @@ import { useState } from 'react';
 import { Check, Copy, FileDown, MessageCircle, X } from 'lucide-react';
 import type { Order, StoreSettings } from '../types';
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber } from '../utils/format';
-import { buildWhatsAppReceiptText, buildWhatsAppUrl } from '../utils/business';
+import {
+  buildAdminWhatsAppOrderText,
+  buildWhatsAppReceiptText,
+  buildWhatsAppUrl,
+} from '../utils/business';
 import { downloadOrderReceiptPdf } from '../utils/pdfReceipt';
+import { BrandLogo } from './BrandLogo';
 
 interface ReceiptModalProps {
   order: Order | null;
@@ -25,7 +30,10 @@ export function ReceiptModal({
   const [copiedWa, setCopiedWa] = useState(false);
   if (!order) return null;
 
-  const receiptText = buildWhatsAppReceiptText(order, settings);
+  const receiptText =
+    targetPhone === 'customer'
+      ? buildAdminWhatsAppOrderText(order, settings)
+      : buildWhatsAppReceiptText(order, settings);
   const rawDestination =
     targetPhone === 'store' ? settings.whatsappNumber : order.customerWhatsapp;
   const normalizedDestination = normalizeWhatsAppNumber(rawDestination || '');
@@ -43,7 +51,7 @@ export function ReceiptModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 backdrop-blur-xs p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="receipt-modal-title"
@@ -68,11 +76,23 @@ export function ReceiptModal({
 
         <div className="p-5 overflow-y-auto space-y-4">
           <div className="rounded-xl border border-dashed border-pink-200 bg-[#FFFBFD] p-4 space-y-3 text-sm">
-            <div className="text-center border-b border-dashed border-pink-200 pb-3">
-              <p className="font-display font-bold text-base text-[#231521]">
-                {settings.storeName}
-              </p>
-              <p className="text-xs text-slate-500 mt-0.5">{settings.address}</p>
+            <div
+              data-testid="receipt-kop-header"
+              className="flex flex-col items-center text-center border-b border-dashed border-pink-200 pb-3 gap-2"
+            >
+              <BrandLogo
+                logoUrl={settings.customLogoUrl}
+                storeName={settings.storeName}
+                size="md"
+              />
+              <div>
+                <p className="font-display font-bold text-base text-[#231521]">
+                  {settings.storeName}
+                </p>
+                {settings.address && (
+                  <p className="text-xs text-slate-500 mt-0.5">{settings.address}</p>
+                )}
+              </div>
             </div>
 
             <div className="grid grid-cols-2 gap-y-1.5 text-xs">
@@ -146,7 +166,7 @@ export function ReceiptModal({
         <div className="px-5 py-4 border-t border-pink-100 bg-white flex flex-wrap items-center justify-end gap-2.5">
           <button
             type="button"
-            onClick={() => downloadOrderReceiptPdf(order, settings)}
+            onClick={() => void downloadOrderReceiptPdf(order, settings)}
             className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl border border-pink-200 bg-[#FDF2F8] text-sm font-semibold text-pink-700 hover:bg-pink-100 transition-colors"
           >
             <FileDown className="w-4 h-4" />

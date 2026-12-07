@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   formatAudioFileSize,
+  isValidCloudToneDataUrl,
+  MAX_CLOUD_AUDIO_DATA_URL_LENGTH,
   MAX_CUSTOM_AUDIO_BYTES,
   validateCustomAudioFile,
 } from './deviceNotifications';
@@ -59,3 +61,12 @@ test('getDefaultGojekToneSteps defines a loud, energetic, multi-layer Gojek-styl
   const maxOffset = Math.max(...steps.map((s) => s.offset + s.duration));
   assert.ok(maxOffset >= 1.2, 'Expected sustained two-phrase Gojek-style ring duration');
 });
+
+test('isValidCloudToneDataUrl enforces base64 audio data URI and Firestore doc limit', () => {
+  assert.equal(isValidCloudToneDataUrl('data:audio/wav;base64,UklGRg=='), true);
+  assert.equal(isValidCloudToneDataUrl(''), false);
+  assert.equal(isValidCloudToneDataUrl('data:image/png;base64,AAA='), false);
+  const oversized = `data:audio/mpeg;base64,${'A'.repeat(MAX_CLOUD_AUDIO_DATA_URL_LENGTH)}`;
+  assert.equal(isValidCloudToneDataUrl(oversized), false);
+});
+

@@ -172,6 +172,14 @@ export interface SpreadsheetSyncConfig {
   lastSyncedAt?: string;
 }
 
+export interface SyncedNotificationTone {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  dataUrl: string;
+  updatedAt: string;
+}
+
 export interface StoreSettings {
   storeName: string;
   tagline: string;
@@ -180,6 +188,9 @@ export interface StoreSettings {
   customLogoUrl: string; // base64 data URL atau URL eksternal, kosong = logo default
   waOpeningTemplate: string;
   waClosingTemplate: string;
+  waAdminOpeningTemplate?: string;
+  waAdminClosingTemplate?: string;
+  customNotificationTone?: SyncedNotificationTone;
   rewardSettings?: RewardSettings;
   spreadsheetConfig?: SpreadsheetSyncConfig;
   announcements?: StoreAnnouncement[];

@@ -81,8 +81,14 @@ export function AdminLayout({
     setFloatingMenuOpen(false);
   }, [activeTab]);
 
+  const isPosTab = activeTab === 'pos';
+
   return (
-    <div className="relative z-10 min-h-screen lg:h-screen lg:overflow-hidden text-[#231521] flex flex-col lg:flex-row">
+    <div
+      className={`relative z-10 min-h-screen text-[#231521] flex flex-col lg:flex-row ${
+        isPosTab ? 'md:h-screen md:overflow-hidden' : 'lg:h-screen lg:overflow-hidden'
+      }`}
+    >
       {/* Desktop Sidebar Stationary (Tidak bergerak saat halaman digulir) */}
       <aside className="hidden lg:flex lg:flex-col lg:w-68 lg:shrink-0 lg:h-screen border-r border-pink-100 bg-white/95 backdrop-blur-md">
         <div className="p-5 border-b border-pink-100 flex items-center gap-3 shrink-0">
@@ -161,13 +167,17 @@ export function AdminLayout({
         </div>
       </aside>
 
-      {/* Main Content Area (Hanya bagian isi halaman yang bergulir di desktop) */}
+      {/* Main Content Area (Hanya bagian isi halaman yang bergulir di desktop; di POS hanya daftar menu yang bergulir) */}
       <div
         ref={contentScrollRef}
         data-testid="admin-scroll-container"
-        className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-y-auto pb-24 lg:pb-0"
+        className={`flex-1 flex flex-col min-w-0 ${
+          isPosTab
+            ? 'min-h-0 md:h-screen md:overflow-hidden'
+            : 'lg:h-screen lg:overflow-y-auto pb-24 lg:pb-0'
+        }`}
       >
-        <header className="sticky top-0 z-20 bg-white/85 backdrop-blur-md border-b border-pink-100 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
+        <header className="sticky top-0 z-20 shrink-0 bg-white/85 backdrop-blur-md border-b border-pink-100 px-4 sm:px-6 py-3.5 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div className="lg:hidden">
               <BrandLogo
@@ -220,7 +230,15 @@ export function AdminLayout({
           </div>
         </header>
 
-        <main className="flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto">{children}</main>
+        <main
+          className={
+            isPosTab
+              ? 'flex-1 min-h-0 flex flex-col p-3 sm:p-5 max-w-6xl w-full mx-auto md:overflow-hidden'
+              : 'flex-1 p-4 sm:p-6 max-w-6xl w-full mx-auto'
+          }
+        >
+          {children}
+        </main>
       </div>
 
       {/* Tombol Menu Bulat Mengambang untuk HP & Tablet (Diam Saat Gulir & Bisa Digeser ke Mana Pun) */}

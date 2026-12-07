@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react';
+import { useMemo, useState } from 'react';
 import {
   ArrowRight,
   Banknote,
@@ -6,14 +6,9 @@ import {
   BellRing,
   CheckCircle2,
   Clock,
-  Music2,
-  RotateCcw,
+  Settings,
   ShoppingBag,
-  Smartphone,
   TrendingUp,
-  Upload,
-  Volume2,
-  VolumeX,
 } from 'lucide-react';
 import type { Expense, Order, OrderStatus } from '../../types';
 import {
@@ -21,28 +16,8 @@ import {
   calculateSevenDaySales,
   filterByPeriod,
 } from '../../utils/business';
-import {
-  clearCustomNotificationTone,
-  formatAudioFileSize,
-  getCustomNotificationToneMeta,
-  getDeviceNotificationPermission,
-  isDeviceNotificationEnabled,
-  preloadCustomNotificationToneUrl,
-  registerNotificationServiceWorker,
-  requestDeviceNotificationPermission,
-  saveCustomNotificationTone,
-  sendDeviceOrderNotification,
-  setDeviceNotificationEnabled,
-  type CustomNotificationToneMeta,
-  type DeviceNotificationPermissionState,
-} from '../../utils/deviceNotifications';
 import { formatDateTime, formatRupiah } from '../../utils/format';
 import { getDashboardOrderAlerts } from '../../utils/syncStatus';
-import {
-  isNotificationSoundMuted,
-  playOrderNotificationSound,
-  setNotificationSoundMuted,
-} from '../../utils/voice';
 import type { AdminTabId } from './AdminLayout';
 
 interface DashboardTabProps {
@@ -59,28 +34,6 @@ export function DashboardTab({
   onUpdateOrderStatus,
 }: DashboardTabProps) {
   const [hoveredDayKey, setHoveredDayKey] = useState<string | null>(null);
-  const [notifMuted, setNotifMuted] = useState<boolean>(() =>
-    isNotificationSoundMuted()
-  );
-  const [devicePermission, setDevicePermission] =
-    useState<DeviceNotificationPermissionState>(() => getDeviceNotificationPermission());
-  const [deviceNotifEnabled, setDeviceNotifEnabled] = useState<boolean>(() =>
-    isDeviceNotificationEnabled()
-  );
-  const [customToneMeta, setCustomToneMeta] =
-    useState<CustomNotificationToneMeta | null>(() => getCustomNotificationToneMeta());
-  const [notifFeedback, setNotifFeedback] = useState<{
-    type: 'ok' | 'err';
-    text: string;
-  } | null>(null);
-  const audioInputRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    void preloadCustomNotificationToneUrl();
-    if (getDeviceNotificationPermission() === 'granted') {
-      void registerNotificationServiceWorker();
-    }
-  }, []);
 
   const todaySummary = useMemo(() => {
     const todayOrders = filterByPeriod(orders, (o) => o.createdAt, 'today');
@@ -112,126 +65,6 @@ export function DashboardTab({
   const activePoint =
     sevenDayData.find((p) => p.dateKey === hoveredDayKey) ||
     sevenDayData[sevenDayData.length - 1];
-
-  const handleToggleNotifSound = () => {
-    const nextMuted = !notifMuted;
-    setNotifMuted(nextMuted);
-    setNotificationSoundMuted(nextMuted);
-    if (!nextMuted) {
-      playOrderNotificationSound({
-        force: true,
-        orderCount: alerts.unconfirmedCount || 1,
-        latestOrderNumber: alerts.unconfirmedOrders[0]?.orderNumber,
-      });
-    }
-  };
-
-  const handleTestNotifSound = async () => {
-    const sampleOrder = alerts.unconfirmedOrders[0];
-    playOrderNotificationSound({
-      force: true,
-      orderCount: alerts.unconfirmedCount || 1,
-      latestOrderNumber: sampleOrder?.orderNumber,
-    });
-    if (devicePermission === 'granted' && deviceNotifEnabled) {
-      await sendDeviceOrderNotification(
-        {
-          title: 'Tes Notifikasi Pesanan — Kedai Jajanan Kayyisa',
-          body: sampleOrder
-            ? `${sampleOrder.orderNumber} · ${sampleOrder.customerName} (${formatRupiah(sampleOrder.totalAmount)})`
-            : 'Nada keras & notifikasi perangkat aktif siap menerima pesanan baru.',
-          orderNumber: sampleOrder?.orderNumber || 'TES-ORDER',
-          tag: 'kayyisa-test-alert',
-        },
-        { force: true }
-      );
-    }
-  };
-
-  const handleConnectDeviceNotif = async () => {
-    setNotifFeedback(null);
-    if (devicePermission === 'granted') {
-      const nextEnabled = !deviceNotifEnabled;
-      setDeviceNotifEnabled(nextEnabled);
-      setDeviceNotificationEnabled(nextEnabled);
-      if (nextEnabled) {
-        await sendDeviceOrderNotification(
-          {
-            title: 'Notifikasi Device Diaktifkan',
-            body: 'Pesanan baru yang masuk akan muncul langsung di perangkat Anda.',
-            tag: 'kayyisa-device-connected',
-          },
-          { force: true }
-        );
-      }
-      setNotifFeedback({
-        type: 'ok',
-        text: nextEnabled
-          ? 'Notifikasi device diaktifkan.'
-          : 'Notifikasi popup device dijeda sementara (nada dashboard tetap tersedia).',
-      });
-      return;
-    }
-
-    const res = await requestDeviceNotificationPermission();
-    setDevicePermission(res.permission);
-    setDeviceNotifEnabled(res.enabled);
-    setNotifFeedback({
-      type: res.enabled ? 'ok' : 'err',
-      text: res.message,
-    });
-    if (res.enabled) {
-      await sendDeviceOrderNotification(
-        {
-          title: 'Kedai Jajanan Kayyisa Terhubung',
-          body: 'Notifikasi pesanan masuk kini aktif di perangkat Anda.',
-          tag: 'kayyisa-device-connected',
-        },
-        { force: true }
-      );
-    }
-  };
-
-  const handleUploadCustomTone = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    e.target.value = '';
-    setNotifFeedback(null);
-
-    const res = await saveCustomNotificationTone(file);
-    if (!res.ok) {
-      setNotifFeedback({ type: 'err', text: res.error });
-      return;
-    }
-    setCustomToneMeta(res.meta);
-    setNotifMuted(false);
-    setNotificationSoundMuted(false);
-    setNotifFeedback({
-      type: 'ok',
-      text: `Nada notifikasi "${res.meta.fileName}" (${formatAudioFileSize(res.meta.sizeBytes)}) berhasil disimpan dan langsung aktif.`,
-    });
-    playOrderNotificationSound({
-      force: true,
-      orderCount: alerts.unconfirmedCount || 1,
-      latestOrderNumber: alerts.unconfirmedOrders[0]?.orderNumber,
-    });
-  };
-
-  const handleResetDefaultTone = async () => {
-    await clearCustomNotificationTone();
-    setCustomToneMeta(null);
-    setNotifMuted(false);
-    setNotificationSoundMuted(false);
-    setNotifFeedback({
-      type: 'ok',
-      text: 'Kembali ke nada bawaan keras & heboh ala Gojek.',
-    });
-    playOrderNotificationSound({
-      force: true,
-      orderCount: alerts.unconfirmedCount || 1,
-      latestOrderNumber: alerts.unconfirmedOrders[0]?.orderNumber,
-    });
-  };
 
   return (
     <div className="space-y-6">
@@ -287,33 +120,11 @@ export function DashboardTab({
           <div className="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={handleToggleNotifSound}
-              aria-label={
-                notifMuted
-                  ? 'Aktifkan nada notifikasi'
-                  : 'Bisukan nada notifikasi'
-              }
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors ${
-                notifMuted
-                  ? 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                  : 'border-pink-200 bg-white text-pink-700 hover:bg-[#FDF2F8]'
-              }`}
+              onClick={() => onNavigateTab('settings')}
+              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-pink-200 bg-white text-pink-700 text-xs font-semibold hover:bg-[#FDF2F8] transition-colors"
             >
-              {notifMuted ? (
-                <VolumeX className="w-3.5 h-3.5" />
-              ) : (
-                <Volume2 className="w-3.5 h-3.5" />
-              )}
-              <span>{notifMuted ? 'Nada Dibisukan' : 'Nada Aktif'}</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => void handleTestNotifSound()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-pink-200 bg-[#FDF2F8] text-pink-700 text-xs font-semibold hover:bg-pink-100 transition-colors"
-            >
-              <BellRing className="w-3.5 h-3.5" />
-              <span>Tes Nada</span>
+              <Settings className="w-3.5 h-3.5" />
+              <span>Atur Nada Notifikasi</span>
             </button>
 
             <button
@@ -326,97 +137,6 @@ export function DashboardTab({
             </button>
           </div>
         </div>
-
-        {/* Baris Kontrol Notifikasi Device & Upload Nada Custom */}
-        <div className="mt-3.5 pt-3.5 border-t border-pink-100 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          {/* Koneksi Notifikasi Perangkat */}
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <button
-              type="button"
-              data-testid="device-notif-connect-btn"
-              disabled={devicePermission === 'unsupported'}
-              onClick={() => void handleConnectDeviceNotif()}
-              className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-50 ${
-                devicePermission === 'granted' && deviceNotifEnabled
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
-                  : devicePermission === 'denied'
-                    ? 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
-                    : 'border-pink-200 bg-white text-pink-700 hover:bg-[#FDF2F8]'
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5 shrink-0" />
-              <span>
-                {devicePermission === 'unsupported'
-                  ? 'Notifikasi Device Tidak Didukung'
-                  : devicePermission === 'granted'
-                    ? deviceNotifEnabled
-                      ? 'Notifikasi Device: Terhubung'
-                      : 'Notifikasi Device: Dijeda'
-                    : devicePermission === 'denied'
-                      ? 'Izin Notifikasi Diblokir'
-                      : 'Hubungkan Notifikasi Device'}
-              </span>
-            </button>
-          </div>
-
-          {/* Pilihan & Upload Nada Notifikasi */}
-          <div className="flex flex-wrap items-center gap-2 min-w-0">
-            <span
-              data-testid="active-tone-label"
-              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-[#FDF2F8] border border-pink-100 text-[11px] font-medium text-slate-700 max-w-full"
-            >
-              <Music2 className="w-3.5 h-3.5 text-pink-600 shrink-0" />
-              <span className="truncate">
-                {customToneMeta
-                  ? `Nada Custom: ${customToneMeta.fileName} (${formatAudioFileSize(customToneMeta.sizeBytes)})`
-                  : 'Nada Bawaan: Keras & Heboh (ala Gojek)'}
-              </span>
-            </span>
-
-            <input
-              ref={audioInputRef}
-              type="file"
-              accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac"
-              onChange={(e) => void handleUploadCustomTone(e)}
-              aria-label="Upload file nada notifikasi dari perangkat"
-              className="sr-only"
-            />
-            <button
-              type="button"
-              data-testid="upload-custom-tone-btn"
-              onClick={() => audioInputRef.current?.click()}
-              className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors"
-            >
-              <Upload className="w-3.5 h-3.5 shrink-0" />
-              <span>Upload Nada</span>
-            </button>
-
-            {customToneMeta && (
-              <button
-                type="button"
-                data-testid="reset-default-tone-btn"
-                onClick={() => void handleResetDefaultTone()}
-                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50 transition-colors"
-              >
-                <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                <span>Pakai Bawaan Gojek</span>
-              </button>
-            )}
-          </div>
-        </div>
-
-        {notifFeedback && (
-          <div
-            role={notifFeedback.type === 'err' ? 'alert' : 'status'}
-            className={`mt-3 rounded-xl border px-3 py-2 text-xs font-medium ${
-              notifFeedback.type === 'ok'
-                ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                : 'border-rose-200 bg-rose-50 text-rose-700'
-            }`}
-          >
-            {notifFeedback.text}
-          </div>
-        )}
 
         {/* Daftar Pesanan Masuk yang Belum Dikonfirmasi */}
         {alerts.unconfirmedCount > 0 ? (
