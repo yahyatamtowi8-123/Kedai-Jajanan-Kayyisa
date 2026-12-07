@@ -250,7 +250,21 @@ function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> 
     customLogoUrl: clampStr(settings.customLogoUrl, 150000),
     waOpeningTemplate: clampStr(settings.waOpeningTemplate, 300),
     waClosingTemplate: clampStr(settings.waClosingTemplate, 300),
+    waAdminOpeningTemplate: clampStr(settings.waAdminOpeningTemplate, 350),
+    waAdminClosingTemplate: clampStr(settings.waAdminClosingTemplate, 350),
   };
+  if (settings.customNotificationTone && typeof settings.customNotificationTone === 'object') {
+    const t = settings.customNotificationTone;
+    const rawData = String(t.dataUrl || '');
+    const safeData = rawData.length <= 450000 ? rawData : '';
+    payload.customNotificationTone = {
+      fileName: clampStr(t.fileName, 140),
+      mimeType: clampStr(t.mimeType || 'audio/mpeg', 80),
+      sizeBytes: Math.max(0, Math.min(5000000, Number(t.sizeBytes) || 0)),
+      dataUrl: safeData,
+      updatedAt: clampStr(t.updatedAt || new Date().toISOString(), 64),
+    };
+  }
   if (settings.updatedAt) {
     payload.updatedAt = clampStr(settings.updatedAt, 64);
   }

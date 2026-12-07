@@ -9,6 +9,7 @@ const NOTIFICATION_MUTE_KEY = 'kayyisa_notif_sound_muted_v1';
 
 export type KayyisaVoiceKind = 'welcome' | 'order_confirmed';
 export type KayyisaVoiceProfile = 'child_girl' | 'adult_female';
+export type CustomerOrderAlertStage = 'confirmed' | 'completed';
 
 export interface VoiceConfig {
   kind: KayyisaVoiceKind;
@@ -24,6 +25,9 @@ interface VoiceDebugSnapshot {
   voiceProfile: KayyisaVoiceProfile;
   pitch: number;
   rate: number;
+  lang: string;
+  selectedVoiceName?: string;
+  selectedVoiceLang?: string;
   text: string;
   playedAt: string;
 }
@@ -36,10 +40,17 @@ interface NotificationToneDebugSnapshot {
   playedAt: string;
 }
 
+interface CustomerToneDebugSnapshot {
+  stage: CustomerOrderAlertStage;
+  orderNumber?: string;
+  playedAt: string;
+}
+
 declare global {
   interface Window {
     __kayyisaLastVoice?: VoiceDebugSnapshot;
     __kayyisaLastNotificationTone?: NotificationToneDebugSnapshot;
+    __kayyisaLastCustomerTone?: CustomerToneDebugSnapshot;
   }
 }
 
@@ -48,8 +59,8 @@ const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
     kind: 'welcome',
     voiceProfile: 'adult_female',
     // Nada hangat & sopan menyerupai suara wanita dewasa
-    pitch: 1.06,
-    rate: 0.97,
+    pitch: 1.04,
+    rate: 0.96,
     text: 'Selamat datang di Kedai Jajanan Kayyisa. Silakan masuk atau daftar akun untuk memesan jajanan favorit Anda hari ini.',
     chimeNotes: [523.25, 659.25, 783.99],
   },
@@ -57,8 +68,8 @@ const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
     kind: 'order_confirmed',
     voiceProfile: 'adult_female',
     // Nada hangat & tempo tenang menyerupai suara perempuan dewasa yang sopan
-    pitch: 1.05,
-    rate: 0.96,
+    pitch: 1.04,
+    rate: 0.95,
     text: 'Terima kasih atas pesanan Anda di Kedai Jajanan Kayyisa. Data pesanan Anda telah kami terima, mohon kesediaannya menunggu konfirmasi dari admin kami.',
     chimeNotes: [587.33, 739.99, 880],
   },
@@ -69,6 +80,7 @@ export function getVoiceConfig(kind: KayyisaVoiceKind): VoiceConfig {
 }
 
 let voicesPreloaded = false;
+let speechGeneration = 0;
 
 export function isVoiceMuted(): boolean {
   try {
@@ -126,6 +138,37 @@ export function warmUpKayyisaVoice(): void {
   }
 }
 
+export function isIndonesianVoiceDescriptor(voice: {
+  name: string;
+  lang: string;
+  voiceURI?: string;
+}): boolean {
+  const normLang = String(voice.lang || '')
+    .trim()
+    .replace(/_/g, '-')
+    .toLowerCase();
+  const desc = `${voice.name || ''} ${voice.voiceURI || ''}`.toLowerCase();
+
+  // Tolak tegas voice bahasa Inggris atau bahasa asing lain meski namanya mengandung kata umum (mis. "Female")
+  if (
+    /^(en|ms|zh|ja|ko|es|fr|de|ar|hi|ru|pt|nl|th|vi)(-|$)/i.test(normLang) ||
+    /\b(english|inggris|melayu|malay|mandarin|japanese|korean)\b/i.test(desc)
+  ) {
+    return false;
+  }
+
+  // Android / HarmonyOS (termasuk Huawei MatePad) kadang memakai kode lama 'in-ID' / 'ind' selain 'id-ID'
+  if (/^(id|in|ind)(-|$)/i.test(normLang)) {
+    return true;
+  }
+
+  if (/\b(indones|bahasa indonesia|id-id|id_id|in-id|in_id)\b/i.test(desc)) {
+    return true;
+  }
+
+  return false;
+}
+
 export function pickVoiceDescriptorMatch(
   voices: ReadonlyArray<{ name: string; lang: string; voiceURI?: string }>,
   voiceProfile: KayyisaVoiceProfile
@@ -133,15 +176,20 @@ export function pickVoiceDescriptorMatch(
   if (!voices.length) return -1;
 
   const indexed = voices.map((v, idx) => ({ v, idx }));
-  const idVoices = indexed.filter(({ v }) => v.lang.toLowerCase().startsWith('id'));
-  const pool = idVoices.length > 0 ? idVoices : indexed;
+  const idVoices = indexed.filter(({ v }) => isIndonesianVoiceDescriptor(v));
+
+  // KRITIS: Jangan pernah jatuh kembali ke voice bahasa Inggris/non-Indonesia!
+  // Jika sistem belum melaporkan voice Indonesia spesifik, biarkan browser memakai `utterance.lang = 'id-ID'`.
+  if (idVoices.length === 0) {
+    return -1;
+  }
 
   if (voiceProfile === 'adult_female') {
     const excludeChildOrMale = /(child|anak|kid|girl|boy|ardhika|pria|laki|\bmale\b)/i;
     const politeAdultFemaleHints =
-      /(damayanti|gadis|sari|ayu|putri|ibu|woman|female|perempuan|google bahasa indonesia)/i;
+      /(damayanti|gadis|sari|ayu|putri|ibu|woman|female|perempuan|google bahasa indonesia|ind-x-ind|id-id-x-)/i;
 
-    const preferredAdult = pool.find(({ v }) => {
+    const preferredAdult = idVoices.find(({ v }) => {
       const desc = `${v.name} ${v.voiceURI || ''}`;
       return politeAdultFemaleHints.test(desc) && !excludeChildOrMale.test(desc);
     });
@@ -158,7 +206,7 @@ export function pickVoiceDescriptorMatch(
   const cuteGirlHints =
     /(gadis|putri|ayu|girl|child|anak|damayanti|siti|sari|female|perempuan|google bahasa indonesia)/i;
 
-  const preferredCute = pool.find(({ v }) =>
+  const preferredCute = idVoices.find(({ v }) =>
     cuteGirlHints.test(`${v.name} ${v.voiceURI || ''}`)
   );
   if (preferredCute) return preferredCute.idx;
@@ -253,17 +301,35 @@ export function getDefaultGojekToneSteps(): ReadonlyArray<GojekToneStep> {
   return DEFAULT_GOJEK_TONE_SEQUENCE;
 }
 
+const CUSTOMER_STAGE_TONE_STEPS: Record<CustomerOrderAlertStage, ReadonlyArray<GojekToneStep>> = {
+  confirmed: [
+    // Melodi cerah 3 nada tanda pesanan mulai diproses admin
+    { freq: 523.25, offset: 0.0, duration: 0.14, gain: 0.26, wave: 'triangle' },
+    { freq: 659.25, offset: 0.11, duration: 0.15, gain: 0.3, wave: 'triangle' },
+    { freq: 783.99, offset: 0.22, duration: 0.24, gain: 0.34, wave: 'sine' },
+    { freq: 1046.5, offset: 0.34, duration: 0.32, gain: 0.32, wave: 'sine' },
+  ],
+  completed: [
+    // Fanfare ceria ganda tanda pesanan sudah selesai dan siap diambil / diantar
+    { freq: 587.33, offset: 0.0, duration: 0.13, gain: 0.3, wave: 'triangle' },
+    { freq: 783.99, offset: 0.1, duration: 0.13, gain: 0.32, wave: 'triangle' },
+    { freq: 987.77, offset: 0.2, duration: 0.16, gain: 0.36, wave: 'sine' },
+    { freq: 1174.66, offset: 0.31, duration: 0.28, gain: 0.4, wave: 'triangle' },
+    { freq: 1567.98, offset: 0.48, duration: 0.36, gain: 0.38, wave: 'sine' },
+    { freq: 1174.66, offset: 0.48, duration: 0.32, gain: 0.28, wave: 'triangle' },
+  ],
+};
+
+export function getCustomerOrderToneSteps(
+  stage: CustomerOrderAlertStage
+): ReadonlyArray<GojekToneStep> {
+  return CUSTOMER_STAGE_TONE_STEPS[stage];
+}
+
 let activeCustomAudioEl: HTMLAudioElement | null = null;
 
-export function playDefaultGojekOrderTone(): boolean {
+function playToneSequence(steps: ReadonlyArray<GojekToneStep>, masterVolume = 0.95): boolean {
   if (typeof window === 'undefined') return false;
-
-  try {
-    navigator.vibrate?.([220, 80, 220, 80, 360]);
-  } catch {
-    // Abaikan jika browser membatasi vibration API
-  }
-
   const AudioCtx =
     window.AudioContext ||
     (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
@@ -283,14 +349,15 @@ export function playDefaultGojekOrderTone(): boolean {
     compressor.release.setValueAtTime(0.12, ctx.currentTime);
 
     const masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(0.95, ctx.currentTime);
+    masterGain.gain.setValueAtTime(masterVolume, ctx.currentTime);
 
     compressor.connect(masterGain);
     masterGain.connect(ctx.destination);
 
     const now = ctx.currentTime;
+    let maxEnd = 1.0;
 
-    DEFAULT_GOJEK_TONE_SEQUENCE.forEach(({ freq, offset, duration, gain: peakGain, wave }) => {
+    steps.forEach(({ freq, offset, duration, gain: peakGain, wave }) => {
       const osc = ctx.createOscillator();
       const noteGain = ctx.createGain();
       osc.type = wave;
@@ -304,16 +371,50 @@ export function playDefaultGojekOrderTone(): boolean {
       noteGain.connect(compressor);
       osc.start(now + offset);
       osc.stop(now + offset + duration + 0.03);
+      maxEnd = Math.max(maxEnd, offset + duration + 0.25);
     });
 
     window.setTimeout(() => {
       void ctx.close().catch(() => {});
-    }, 1850);
+    }, Math.round(maxEnd * 1000) + 150);
 
     return true;
   } catch {
     return false;
   }
+}
+
+export function playDefaultGojekOrderTone(): boolean {
+  if (typeof window === 'undefined') return false;
+
+  try {
+    navigator.vibrate?.([220, 80, 220, 80, 360]);
+  } catch {
+    // Abaikan jika browser membatasi vibration API
+  }
+
+  return playToneSequence(DEFAULT_GOJEK_TONE_SEQUENCE, 0.95);
+}
+
+export function playCustomerOrderNotificationSound(
+  stage: CustomerOrderAlertStage,
+  options?: { orderNumber?: string }
+): boolean {
+  if (typeof window === 'undefined') return false;
+
+  window.__kayyisaLastCustomerTone = {
+    stage,
+    orderNumber: options?.orderNumber,
+    playedAt: new Date().toISOString(),
+  };
+
+  try {
+    navigator.vibrate?.(stage === 'completed' ? [180, 70, 240] : [140, 60, 140]);
+  } catch {
+    // Abaikan jika browser membatasi vibration API
+  }
+
+  return playToneSequence(CUSTOMER_STAGE_TONE_STEPS[stage], 0.85);
 }
 
 export function playOrderNotificationSound(options?: {
@@ -398,11 +499,14 @@ export function playKayyisaVoice(
   if (!options?.force && isVoiceMuted()) return false;
 
   const config = getVoiceConfig(kind);
+  const currentGen = ++speechGeneration;
+
   window.__kayyisaLastVoice = {
     kind: config.kind,
     voiceProfile: config.voiceProfile,
     pitch: config.pitch,
     rate: config.rate,
+    lang: 'id-ID',
     text: config.text,
     playedAt: new Date().toISOString(),
   };
@@ -413,34 +517,69 @@ export function playKayyisaVoice(
     return false;
   }
 
-  try {
-    window.speechSynthesis.cancel();
-    const utterance = new SpeechSynthesisUtterance(config.text);
-    utterance.lang = 'id-ID';
-    utterance.pitch = config.pitch;
-    utterance.rate = config.rate;
-    utterance.volume = 1;
+  const speakWithVoices = () => {
+    if (currentGen !== speechGeneration) return;
+    try {
+      window.speechSynthesis.cancel();
+      const utterance = new SpeechSynthesisUtterance(config.text);
+      utterance.lang = 'id-ID';
+      utterance.pitch = config.pitch;
+      utterance.rate = config.rate;
+      utterance.volume = 1;
 
-    const voices = window.speechSynthesis.getVoices();
-    const selected = pickIndonesianVoice(voices, config.voiceProfile);
-    if (selected) {
-      utterance.voice = selected;
+      const voices = window.speechSynthesis.getVoices();
+      const selected = pickIndonesianVoice(voices, config.voiceProfile);
+      if (selected) {
+        utterance.voice = selected;
+        utterance.lang = selected.lang || 'id-ID';
+      }
+
+      window.__kayyisaLastVoice = {
+        kind: config.kind,
+        voiceProfile: config.voiceProfile,
+        pitch: config.pitch,
+        rate: config.rate,
+        lang: utterance.lang,
+        selectedVoiceName: selected?.name,
+        selectedVoiceLang: selected?.lang,
+        text: config.text,
+        playedAt: new Date().toISOString(),
+      };
+
+      utterance.onstart = () => {
+        options?.onStarted?.();
+      };
+
+      window.speechSynthesis.speak(utterance);
+    } catch {
+      // Abaikan jika speechSynthesis dibatasi
     }
+  };
 
-    let started = false;
-    utterance.onstart = () => {
-      started = true;
-      options?.onStarted?.();
-    };
-
-    window.speechSynthesis.speak(utterance);
-    return started || true;
+  try {
+    const initialVoices = window.speechSynthesis.getVoices();
+    if (initialVoices.length > 0) {
+      speakWithVoices();
+    } else {
+      // Pada tablet Huawei MatePad / Android WebView, daftar voice sering terlambat dimuat beberapa ms
+      let done = false;
+      const finish = () => {
+        if (done) return;
+        done = true;
+        window.speechSynthesis.removeEventListener('voiceschanged', finish);
+        speakWithVoices();
+      };
+      window.speechSynthesis.addEventListener('voiceschanged', finish, { once: true });
+      window.setTimeout(finish, 260);
+    }
+    return true;
   } catch {
     return false;
   }
 }
 
 export function stopKayyisaVoice(): void {
+  speechGeneration += 1;
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
   try {
     window.speechSynthesis.cancel();

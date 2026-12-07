@@ -4,6 +4,7 @@ import { AnimatedBackground } from './components/AnimatedBackground';
 import { AuthScreen } from './components/AuthScreen';
 import { CartDrawer } from './components/CartDrawer';
 import { CustomerAccountView } from './components/CustomerAccountView';
+import { CustomerOrdersModal } from './components/CustomerOrdersModal';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import { MandatoryFullscreenGate } from './components/MandatoryFullscreenGate';
 import { OpeningAnimation } from './components/OpeningAnimation';
@@ -51,6 +52,7 @@ import {
 import {
   calculateCartTotals,
   canCustomerClaimWinnerReward,
+  canCustomerEditOrder,
   doesCustomerMatchWinner,
   findRewardClaimForWinner,
   generateEntityId,
@@ -119,6 +121,7 @@ import {
   detectNewIncomingOrders,
 } from './utils/syncStatus';
 import {
+  playCustomerOrderNotificationSound,
   playKayyisaVoice,
   playOrderNotificationSound,
   warmUpKayyisaVoice,
@@ -128,6 +131,7 @@ import {
   preloadCustomNotificationToneUrl,
   registerNotificationServiceWorker,
   sendDeviceOrderNotification,
+  syncCustomToneFromCloudSettings,
 } from './utils/deviceNotifications';
 import { formatRupiah } from './utils/format';
 import {
@@ -153,6 +157,27 @@ function shouldAutostart(): boolean {
     return new URLSearchParams(window.location.search).get('autostart') === '1';
   } catch {
     return false;
+  }
+}
+
+const GUEST_ORDER_IDS_STORAGE_KEY = 'kayyisa_guest_order_ids_v1';
+
+function loadGuestOrderIds(): string[] {
+  try {
+    const raw = window.sessionStorage.getItem(GUEST_ORDER_IDS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.map((id) => String(id)).filter(Boolean) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveGuestOrderIds(ids: string[]): void {
+  try {
+    window.sessionStorage.setItem(GUEST_ORDER_IDS_STORAGE_KEY, JSON.stringify(ids.slice(0, 40)));
+  } catch {
+    // Abaikan jika sessionStorage penuh
   }
 }
 
@@ -207,6 +232,14 @@ export default function App() {
   const [activeAdminTab, setActiveAdminTab] = useState<AdminTabId>('dashboard');
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
+  const [isMyOrdersOpen, setIsMyOrdersOpen] = useState(false);
+  const [guestOrderIds, setGuestOrderIds] = useState<string[]>(() => loadGuestOrderIds());
+  const [customerAlert, setCustomerAlert] = useState<{
+    id: string;
+    stage: 'confirmed' | 'completed';
+    orderNumber: string;
+    message: string;
+  } | null>(null);
   const [latestOnlineOrder, setLatestOnlineOrder] = useState<Order | null>(null);
   const [loadingMessage, setLoadingMessage] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState<boolean>(() => isCurrentlyFullscreen());
@@ -253,6 +286,7 @@ export default function App() {
   const welcomeVoiceSpokenRef = useRef(false);
   const welcomePendingGestureRef = useRef(false);
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
+  const prevCustomerOrderStatusRef = useRef<Map<string, OrderStatus> | null>(null);
   const mountTimestampRef = useRef<number>(Date.now());
   const hasTriedInitialAutoFsRef = useRef<boolean>(false);
   const pendingFullscreenPromiseRef = useRef<Promise<boolean> | null>(null);
@@ -266,6 +300,34 @@ export default function App() {
   const loggedInCustomer = useMemo(
     () => customers.find((c) => c.id === customerSessionId) || null,
     [customers, customerSessionId]
+  );
+
+  const myOrders = useMemo(() => {
+    const guestSet = new Set(guestOrderIds);
+    const custPhone = loggedInCustomer
+      ? normalizeWhatsAppNumber(loggedInCustomer.phone)
+      : '';
+    return [...orders]
+      .filter((o) => {
+        if (loggedInCustomer) {
+          if (o.customerId && o.customerId === loggedInCustomer.id) return true;
+          const ordPhone = normalizeWhatsAppNumber(o.customerWhatsapp);
+          if (custPhone && ordPhone && custPhone === ordPhone) return true;
+          if (
+            !ordPhone &&
+            o.customerName.trim().toLowerCase() === loggedInCustomer.name.trim().toLowerCase()
+          ) {
+            return true;
+          }
+        }
+        return guestSet.has(o.id);
+      })
+      .sort((a, b) => (b.createdAt > a.createdAt ? 1 : -1));
+  }, [orders, loggedInCustomer, guestOrderIds]);
+
+  const unconfirmedMyOrdersCount = useMemo(
+    () => myOrders.filter((o) => o.status === 'Menunggu Konfirmasi').length,
+    [myOrders]
   );
 
   const rewardStatus = useMemo(
@@ -518,7 +580,11 @@ export default function App() {
     return () => window.removeEventListener('storage', handleStorage);
   }, []);
 
-  // Preload nada notifikasi custom & service worker saat admin masuk
+  // Preload nada notifikasi custom & service worker saat admin masuk, serta sinkronkan nada dari cloud lintas perangkat
+  useEffect(() => {
+    void syncCustomToneFromCloudSettings(settings.customNotificationTone);
+  }, [settings.customNotificationTone]);
+
   useEffect(() => {
     if (!isAdminLoggedIn) return;
     void preloadCustomNotificationToneUrl();
@@ -569,6 +635,72 @@ export default function App() {
       }
     }
   }, [orders, isAdminLoggedIn, settings.storeName]);
+
+  // Deteksi perubahan status pesanan pelanggan (Diproses = dikonfirmasi, Selesai = selesai) & bunyikan nada notifikasi di aplikasi pelanggan
+  useEffect(() => {
+    if (prevCustomerOrderStatusRef.current === null) {
+      prevCustomerOrderStatusRef.current = new Map(myOrders.map((o) => [o.id, o.status]));
+      return;
+    }
+
+    const prevMap = prevCustomerOrderStatusRef.current;
+    const nextMap = new Map<string, OrderStatus>();
+
+    for (const ord of myOrders) {
+      nextMap.set(ord.id, ord.status);
+      const prevStatus = prevMap.get(ord.id);
+      if (!prevStatus || prevStatus === ord.status) continue;
+
+      if (isAdminLoggedIn && viewMode === 'admin') {
+        continue;
+      }
+
+      if (ord.status === 'Diproses' && prevStatus === 'Menunggu Konfirmasi') {
+        playCustomerOrderNotificationSound('confirmed', {
+          orderNumber: ord.orderNumber,
+        });
+        const msg = `Pesanan ${ord.orderNumber} telah dikonfirmasi Admin & sedang diproses!`;
+        setCustomerAlert({
+          id: `${ord.id}-confirmed-${Date.now()}`,
+          stage: 'confirmed',
+          orderNumber: ord.orderNumber,
+          message: msg,
+        });
+        void sendDeviceOrderNotification({
+          title: `Pesanan Dikonfirmasi — ${settings.storeName}`,
+          body: msg,
+          orderNumber: ord.orderNumber,
+          tag: `cust-confirmed-${ord.orderNumber}`,
+        });
+      } else if (
+        ord.status === 'Selesai' &&
+        (prevStatus === 'Menunggu Konfirmasi' || prevStatus === 'Diproses')
+      ) {
+        playCustomerOrderNotificationSound('completed', {
+          orderNumber: ord.orderNumber,
+        });
+        const readyLabel =
+          ord.orderType === 'Antar ke Alamat'
+            ? 'siap diantar ke alamat Anda!'
+            : 'sudah bisa dijemput di kedai!';
+        const msg = `Pesanan ${ord.orderNumber} sudah selesai & ${readyLabel}`;
+        setCustomerAlert({
+          id: `${ord.id}-completed-${Date.now()}`,
+          stage: 'completed',
+          orderNumber: ord.orderNumber,
+          message: msg,
+        });
+        void sendDeviceOrderNotification({
+          title: `Pesanan Selesai — ${settings.storeName}`,
+          body: msg,
+          orderNumber: ord.orderNumber,
+          tag: `cust-completed-${ord.orderNumber}`,
+        });
+      }
+    }
+
+    prevCustomerOrderStatusRef.current = nextMap;
+  }, [myOrders, isAdminLoggedIn, viewMode, settings.storeName]);
 
   useEffect(() => {
     document.title = `${settings.storeName} — Jajanan Kekinian & Pemesanan Online`;
@@ -1290,6 +1422,11 @@ export default function App() {
     latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
     setOrders(nextOrders);
     saveOrders(nextOrders);
+    setGuestOrderIds((prev) => {
+      const next = prev.includes(newOrder.id) ? prev : [newOrder.id, ...prev];
+      saveGuestOrderIds(next);
+      return next;
+    });
 
     void saveOrderToCloud(newOrder).catch((err) =>
       console.warn('Cloud order save warning:', err)
@@ -1313,12 +1450,12 @@ export default function App() {
   };
 
   const handleCustomerLoginSuccess = (customer: CustomerAccount) => {
-    runWithLoading('Masuk ke akun pelanggan...', () => {
+    runWithLoading('Membuka etalase kedai...', () => {
       setCustomerSessionId(customer.id);
       saveCustomerSessionId(customer.id);
       setIsAdminLoggedIn(false);
       saveAdminSession(false);
-      setViewMode('customer-account');
+      setViewMode('storefront');
     });
   };
 
@@ -1342,7 +1479,7 @@ export default function App() {
     runWithLoading('Menyimpan pendaftaran akun...', () => {
       setCustomerSessionId(customerWithUid.id);
       saveCustomerSessionId(customerWithUid.id);
-      setViewMode('customer-account');
+      setViewMode('storefront');
     });
   };
 
@@ -1494,6 +1631,24 @@ export default function App() {
         console.warn('Cloud order status warning:', err)
       );
     }
+    triggerAutoSpreadsheetSync({ orders: nextOrders });
+  };
+
+  const handleUpdateCustomerOrder = (orderId: string, updatedOrder: Order) => {
+    const existing = orders.find((o) => o.id === orderId);
+    if (!existing || !canCustomerEditOrder(existing)) return;
+    const stamped: Order = {
+      ...updatedOrder,
+      updatedAt: getNextMonotonicTimestamp(existing.updatedAt),
+    };
+    const nextOrders = orders.map((o) => (o.id === orderId ? stamped : o));
+    latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
+    setOrders(nextOrders);
+    saveOrders(nextOrders);
+
+    void saveOrderToCloud(stamped).catch((err) =>
+      console.warn('Cloud customer order edit warning:', err)
+    );
     triggerAutoSpreadsheetSync({ orders: nextOrders });
   };
 
@@ -1853,10 +2008,13 @@ export default function App() {
           customer={loggedInCustomer}
           allCustomers={customers}
           orders={orders}
+          products={products}
           settings={settings}
           rewardStatus={rewardStatus}
           rewardClaims={rewardClaims}
           onUpdateProfile={handleUpdateCustomerProfile}
+          onUpdateCustomerOrder={handleUpdateCustomerOrder}
+          onSelectOrderReceipt={(ord) => setLatestOnlineOrder(ord)}
           onClaimReward={(winner) => handleClaimReward(winner)}
           onOpenRewardSelection={() => setViewMode('reward-selection')}
           onBackToStorefront={() => setViewMode('storefront')}
@@ -1993,6 +2151,11 @@ export default function App() {
           onAddToCart={handleAddToCart}
           onUpdateCartQty={handleUpdateCartQty}
           onOpenCart={() => setIsCartOpen(true)}
+          onOpenMyOrders={() => setIsMyOrdersOpen(true)}
+          myOrdersCount={myOrders.length}
+          unconfirmedMyOrdersCount={unconfirmedMyOrdersCount}
+          customerAlert={customerAlert}
+          onDismissCustomerAlert={() => setCustomerAlert(null)}
           onOpenLogin={() => setViewMode('auth')}
           onOpenAdmin={() => setViewMode(isAdminLoggedIn ? 'admin' : 'auth')}
           onOpenCustomerAccount={() =>
@@ -2021,10 +2184,21 @@ export default function App() {
         onCheckout={handleCustomerCheckout}
       />
 
+      <CustomerOrdersModal
+        isOpen={isMyOrdersOpen}
+        orders={myOrders}
+        products={products}
+        settings={settings}
+        loggedInCustomer={loggedInCustomer}
+        onClose={() => setIsMyOrdersOpen(false)}
+        onUpdateOrder={handleUpdateCustomerOrder}
+        onSelectReceipt={(ord) => setLatestOnlineOrder(ord)}
+      />
+
       <ReceiptModal
         order={latestOnlineOrder}
         settings={settings}
-        title="Pesanan Berhasil Dikonfirmasi"
+        title="Detail Struk Pesanan"
         subtitle="Simpan struk PDF atau pilih kirim ke WhatsApp jika diperlukan."
         targetPhone="store"
         onClose={() => setLatestOnlineOrder(null)}

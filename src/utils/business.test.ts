@@ -11,7 +11,10 @@ import {
 } from '../data/seed';
 import type { CustomerAccount, Order, Product } from '../types';
 import {
+  applyCustomerOrderEdits,
   authenticateUnifiedLogin,
+  buildAdminWhatsAppOrderText,
+  buildBackdatedOrderTimestamp,
   buildBulkProducts,
   buildWhatsAppReceiptText,
   buildWhatsAppUrl,
@@ -21,6 +24,7 @@ import {
   calculateSevenDaySales,
   calculateTopBuyers,
   canCustomerClaimWinnerReward,
+  canCustomerEditOrder,
   doesCustomerMatchWinner,
   filterByPeriod,
   formatOrderItemDisplayName,
@@ -800,6 +804,100 @@ test('resolveOrderGuideVisibility shows only for new users and disappears perman
   assert.equal(returningCustomer.visible, false);
   assert.equal(returningCustomer.expired, true);
 });
+
+test('buildAdminWhatsAppOrderText distinguishes delivery readiness for pickup vs delivery orders', () => {
+  const pickupOrder: Order = {
+    ...SAMPLE_ORDERS[0],
+    orderType: 'Ambil di Tempat',
+  };
+  const deliveryOrder: Order = {
+    ...SAMPLE_ORDERS[0],
+    orderType: 'Antar ke Alamat',
+    deliveryAddress: 'Jl. Melati No. 12',
+  };
+
+  const pickupText = buildAdminWhatsAppOrderText(pickupOrder, DEFAULT_STORE_SETTINGS);
+  assert.ok(pickupText.includes('sudah bisa dijemput di kedai'));
+  assert.ok(pickupText.includes('KY-20261120-001'));
+
+  const deliveryText = buildAdminWhatsAppOrderText(deliveryOrder, DEFAULT_STORE_SETTINGS);
+  assert.ok(deliveryText.includes('siap diantar ke alamat Anda'));
+  assert.ok(deliveryText.includes('Jl. Melati No. 12'));
+});
+
+test('buildBackdatedOrderTimestamp preserves historical dates for missed POS entries', () => {
+  const now = new Date(2026, 11, 7, 14, 30, 0);
+  const sameDay = buildBackdatedOrderTimestamp('2026-12-07', now);
+  assert.equal(sameDay.createdAt, now.toISOString());
+
+  const pastDay = buildBackdatedOrderTimestamp('2026-12-05', now);
+  assert.equal(pastDay.orderNumberDate.getFullYear(), 2026);
+  assert.equal(pastDay.orderNumberDate.getMonth(), 11);
+  assert.equal(pastDay.orderNumberDate.getDate(), 5);
+  assert.equal(generateOrderNumber([], pastDay.orderNumberDate), 'KY-20261205-001');
+});
+
+test('canCustomerEditOrder & applyCustomerOrderEdits allow edits only while unconfirmed', () => {
+  const pending: Order = { ...SAMPLE_ORDERS[0], status: 'Menunggu Konfirmasi' };
+  const confirmed: Order = { ...SAMPLE_ORDERS[0], status: 'Diproses' };
+  const finished: Order = { ...SAMPLE_ORDERS[0], status: 'Selesai' };
+
+  assert.equal(canCustomerEditOrder(pending), true);
+  assert.equal(canCustomerEditOrder(confirmed), false);
+  assert.equal(canCustomerEditOrder(finished), false);
+
+  const edited = applyCustomerOrderEdits(
+    pending,
+    [
+      { productId: 'p1', name: 'Seblak', category: 'Makanan', quantity: 2, price: 20000, costPrice: 10000 },
+      { productId: 'p2', name: 'Es Teh', category: 'Minuman', quantity: 1, price: 5000, costPrice: 2000 },
+    ],
+    {
+      orderType: 'Antar ke Alamat',
+      deliveryAddress: 'Jl. Kenanga Raya No. 8',
+      paymentMethod: 'Transfer',
+      notes: 'Kurangi pedas',
+    },
+    '2026-12-07T10:00:00.000Z'
+  );
+
+  assert.equal(edited.totalAmount, 45000);
+  assert.equal(edited.totalCost, 22000);
+  assert.equal(edited.orderType, 'Antar ke Alamat');
+  assert.equal(edited.deliveryAddress, 'Jl. Kenanga Raya No. 8');
+  assert.equal(edited.paymentMethod, 'Transfer');
+  assert.equal(edited.notes, 'Kurangi pedas');
+});
+
+test('mergeStoreSettingsSafely preserves waAdmin templates and synced customNotificationTone', () => {
+  const tone = {
+    fileName: 'gojek-custom.wav',
+    mimeType: 'audio/wav',
+    sizeBytes: 12000,
+    dataUrl: 'data:audio/wav;base64,UklGRg==',
+    updatedAt: '2026-12-07T11:00:00.000Z',
+  };
+  const local = {
+    ...DEFAULT_STORE_SETTINGS,
+    waAdminOpeningTemplate: 'Custom admin open',
+    waAdminClosingTemplate: 'Custom admin close',
+    customNotificationTone: tone,
+    updatedAt: '2026-12-07T11:00:00.000Z',
+  };
+  const remoteOlder = {
+    ...DEFAULT_STORE_SETTINGS,
+    updatedAt: '2026-12-07T09:00:00.000Z',
+  };
+  const merged = mergeStoreSettingsSafely(local, remoteOlder, {
+    rewardSettings: DEFAULT_REWARD_SETTINGS,
+    spreadsheetConfig: DEFAULT_STORE_SETTINGS.spreadsheetConfig!,
+  });
+  assert.equal(merged.waAdminOpeningTemplate, 'Custom admin open');
+  assert.equal(merged.waAdminClosingTemplate, 'Custom admin close');
+  assert.deepEqual(merged.customNotificationTone, tone);
+  assert.equal(hasStoreSettingsChanged(DEFAULT_STORE_SETTINGS, merged), true);
+});
+
 
 
 

@@ -92,6 +92,10 @@ export function loadSettings(): StoreSettings {
     ...DEFAULT_STORE_SETTINGS,
     ...loaded,
     customLogoUrl: safeLogo,
+    waAdminOpeningTemplate:
+      loaded.waAdminOpeningTemplate ?? DEFAULT_STORE_SETTINGS.waAdminOpeningTemplate,
+    waAdminClosingTemplate:
+      loaded.waAdminClosingTemplate ?? DEFAULT_STORE_SETTINGS.waAdminClosingTemplate,
     rewardSettings: {
       ...DEFAULT_REWARD_SETTINGS,
       ...(loaded.rewardSettings || {}),

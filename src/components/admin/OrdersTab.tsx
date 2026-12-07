@@ -9,7 +9,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { Order, OrderStatus, PeriodFilter, StoreSettings } from '../../types';
-import { buildWhatsAppUrl, filterByPeriod } from '../../utils/business';
+import { buildAdminWhatsAppOrderText, buildWhatsAppUrl, filterByPeriod } from '../../utils/business';
 import {
   formatDateTime,
   formatRupiah,
@@ -236,7 +236,7 @@ export function OrdersTab({
                 ? 'border-rose-200 bg-rose-50 text-rose-800'
                 : 'border-amber-200 bg-amber-50 text-amber-800';
 
-            const waGreeting = `Halo Kak ${order.customerName}, kami dari *${settings.storeName}* ingin mengonfirmasi pesanan *${order.orderNumber}* senilai *${formatRupiah(order.totalAmount)}*.`;
+            const waGreeting = buildAdminWhatsAppOrderText(order, settings);
 
             return (
               <article
