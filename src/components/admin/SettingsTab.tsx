@@ -58,6 +58,7 @@ import {
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey } from '../../utils/format';
 import { buildNetlifyEnvConfig } from '../../utils/syncStatus';
 import { BrandLogo } from '../BrandLogo';
+import { GoogleSheetsPanel } from './GoogleSheetsPanel';
 
 type SettingsSubTab = 'store' | 'reward' | 'cloud' | 'account';
 
@@ -84,6 +85,7 @@ interface SettingsTabProps {
   onSaveCredentials: (next: AdminCredentials) => void;
   onRestoreBackup: (data: StoreBackupData) => void;
   onResetDefaultData: () => void;
+  onImportProductsFromSheet?: (importedProducts: Product[]) => void;
 }
 
 const SUB_TABS: Array<{
@@ -117,6 +119,7 @@ export function SettingsTab({
   onSaveCredentials,
   onRestoreBackup,
   onResetDefaultData,
+  onImportProductsFromSheet,
 }: SettingsTabProps) {
   const [subTab, setSubTab] = useState<SettingsSubTab>('store');
   const [storeForm, setStoreForm] = useState<StoreSettings>(settings);
@@ -1198,6 +1201,37 @@ export function SettingsTab({
               </div>
             </div>
           </div>
+
+          {/* Integrasi Resmi Google Sheets & Drive API */}
+          <GoogleSheetsPanel
+            firebaseUser={firebaseUser}
+            settings={settings}
+            products={products}
+            orders={orders}
+            customers={customers}
+            expenses={expenses}
+            rewardClaims={rewardClaims}
+            currentSpreadsheetUrl={sheetForm.spreadsheetUrl}
+            onSelectSpreadsheetUrl={(url) => {
+              if (!url || url === sheetForm.spreadsheetUrl) return;
+              isSheetDirtyRef.current = false;
+              const nextSheet = { ...sheetForm, spreadsheetUrl: url };
+              setSheetForm(nextSheet);
+              onSaveSettings({
+                ...resolveStoreSlice(),
+                rewardSettings: isRewardDirtyRef.current
+                  ? rewardForm
+                  : settings.rewardSettings || rewardForm,
+                spreadsheetConfig: nextSheet,
+                announcements: settings.announcements || [],
+                updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
+              });
+            }}
+            onImportProducts={(imported) => {
+              onImportProductsFromSheet?.(imported);
+              showSuccess(`${imported.length} produk berhasil diimpor dari Google Sheets.`);
+            }}
+          />
 
           {/* Form Google Spreadsheet & Google Apps Script */}
           <form onSubmit={handleSaveSpreadsheetSubmit} className="space-y-4">

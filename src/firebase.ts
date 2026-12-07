@@ -3,6 +3,7 @@ import {
   GoogleAuthProvider,
   browserLocalPersistence,
   getAuth,
+  onAuthStateChanged,
   setPersistence,
   signInWithPopup,
   signOut,
@@ -20,20 +21,34 @@ import {
 import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
+const firestoreDatabaseId =
+  'firestoreDatabaseId' in firebaseConfig &&
+  typeof (firebaseConfig as { firestoreDatabaseId?: unknown }).firestoreDatabaseId === 'string' &&
+  (firebaseConfig as { firestoreDatabaseId: string }).firestoreDatabaseId.trim() !== ''
+    ? (firebaseConfig as { firestoreDatabaseId: string }).firestoreDatabaseId
+    : undefined;
 
 let firestoreInstance: Firestore;
 try {
-  firestoreInstance = initializeFirestore(
-    app,
-    {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
-    },
-    firebaseConfig.firestoreDatabaseId
-  );
+  firestoreInstance = firestoreDatabaseId
+    ? initializeFirestore(
+        app,
+        {
+          localCache: persistentLocalCache({
+            tabManager: persistentMultipleTabManager(),
+          }),
+        },
+        firestoreDatabaseId
+      )
+    : initializeFirestore(app, {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager(),
+        }),
+      });
 } catch {
-  firestoreInstance = getFirestore(app, firebaseConfig.firestoreDatabaseId);
+  firestoreInstance = firestoreDatabaseId
+    ? getFirestore(app, firestoreDatabaseId)
+    : getFirestore(app);
 }
 
 export const db = firestoreInstance;
@@ -42,8 +57,34 @@ void setPersistence(auth, browserLocalPersistence).catch(() => {
   // Abaikan jika browser membatasi storage persistence
 });
 
+export const WORKSPACE_SCOPES = [
+  'https://www.googleapis.com/auth/drive',
+  'https://www.googleapis.com/auth/drive.file',
+  'https://www.googleapis.com/auth/drive.readonly',
+  'https://www.googleapis.com/auth/spreadsheets',
+  'https://www.googleapis.com/auth/spreadsheets.readonly',
+] as const;
+
 const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
+
+const workspaceGoogleProvider = new GoogleAuthProvider();
+for (const scope of WORKSPACE_SCOPES) {
+  workspaceGoogleProvider.addScope(scope);
+}
+workspaceGoogleProvider.setCustomParameters({
+  prompt: 'consent select_account',
+  include_granted_scopes: 'true',
+});
+
+// Token akses Google Workspace disimpan strictly di memori JS (tidak pernah di localStorage/sessionStorage).
+let cachedWorkspaceAccessToken: string | null = null;
+
+onAuthStateChanged(auth, (user) => {
+  if (!user) {
+    cachedWorkspaceAccessToken = null;
+  }
+});
 
 export const BOOTSTRAPPED_ADMIN_EMAIL = 'tamtowiy556@gmail.com';
 
@@ -115,10 +156,38 @@ export async function testFirestoreConnection(): Promise<boolean> {
 
 export async function signInWithGoogleFirebase(): Promise<User> {
   const result = await signInWithPopup(auth, googleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (credential?.accessToken) {
+    cachedWorkspaceAccessToken = credential.accessToken;
+  }
   return result.user;
 }
 
+export async function signInWithGoogleWorkspace(): Promise<{
+  user: User;
+  accessToken: string;
+}> {
+  const result = await signInWithPopup(auth, workspaceGoogleProvider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error(
+      'Token akses Google Sheets & Drive tidak diperoleh. Pastikan izin Google Sheets & Drive disetujui saat masuk.'
+    );
+  }
+  cachedWorkspaceAccessToken = credential.accessToken;
+  return { user: result.user, accessToken: credential.accessToken };
+}
+
+export function getWorkspaceAccessToken(): string | null {
+  return cachedWorkspaceAccessToken;
+}
+
+export function clearWorkspaceAccessToken(): void {
+  cachedWorkspaceAccessToken = null;
+}
+
 export async function signOutFirebase(): Promise<void> {
+  cachedWorkspaceAccessToken = null;
   await signOut(auth);
 }
 

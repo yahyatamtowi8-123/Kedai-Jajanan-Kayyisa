@@ -3,6 +3,7 @@ import {
   deleteDoc,
   doc,
   onSnapshot,
+  serverTimestamp,
   setDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
@@ -284,6 +285,39 @@ function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> 
   return stripUndefinedDeep(payload);
 }
 
+export const DEVICE_SESSION_ID =
+  typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? `dev-${crypto.randomUUID().slice(0, 12)}`
+    : `dev-${Math.random().toString(36).slice(2, 10)}`;
+
+let pendingSignalTimer: ReturnType<typeof setTimeout> | null = null;
+
+export async function emitGlobalSyncSignal(): Promise<void> {
+  if (pendingSignalTimer !== null) {
+    clearTimeout(pendingSignalTimer);
+    pendingSignalTimer = null;
+  }
+  try {
+    await setDoc(doc(db, 'sync_signals', 'global'), {
+      last_updated: serverTimestamp(),
+      updated_by: DEVICE_SESSION_ID,
+    });
+  } catch (error) {
+    // Jangan gagalkan operasi utama bila signal throttle/offline
+    console.warn('Global sync signal warning:', error);
+  }
+}
+
+export function scheduleEmitGlobalSyncSignal(delayMs = 800): void {
+  if (pendingSignalTimer !== null) {
+    clearTimeout(pendingSignalTimer);
+  }
+  pendingSignalTimer = setTimeout(() => {
+    pendingSignalTimer = null;
+    void emitGlobalSyncSignal();
+  }, delayMs);
+}
+
 export async function saveTombstoneToCloud(entityId: string): Promise<void> {
   const docId = sanitizeId(entityId);
   const path = `tombstones/${docId}`;
@@ -312,6 +346,7 @@ export async function saveProductToCloud(product: Product): Promise<void> {
   const path = `products/${docId}`;
   try {
     await setDoc(doc(db, 'products', docId), buildProductPayload(product));
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -328,6 +363,7 @@ export async function deleteProductFromCloud(productId: string): Promise<void> {
         deletedAt: new Date().toISOString(),
       }),
     ]);
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -338,6 +374,7 @@ export async function saveOrderToCloud(order: Order): Promise<void> {
   const path = `orders/${docId}`;
   try {
     await setDoc(doc(db, 'orders', docId), buildOrderPayload(order));
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -354,6 +391,7 @@ export async function deleteOrderFromCloud(orderId: string): Promise<void> {
         deletedAt: new Date().toISOString(),
       }),
     ]);
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -364,6 +402,7 @@ export async function saveCustomerToCloud(customer: CustomerAccount): Promise<vo
   const path = `customers/${docId}`;
   try {
     await setDoc(doc(db, 'customers', docId), buildCustomerPayload(customer));
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -380,6 +419,7 @@ export async function deleteCustomerFromCloud(customerId: string): Promise<void>
         deletedAt: new Date().toISOString(),
       }),
     ]);
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -390,6 +430,7 @@ export async function saveExpenseToCloud(expense: Expense): Promise<void> {
   const path = `expenses/${docId}`;
   try {
     await setDoc(doc(db, 'expenses', docId), buildExpensePayload(expense));
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -406,6 +447,7 @@ export async function deleteExpenseFromCloud(expenseId: string): Promise<void> {
         deletedAt: new Date().toISOString(),
       }),
     ]);
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.DELETE, path);
   }
@@ -415,6 +457,7 @@ export async function saveSettingsToCloud(settings: StoreSettings): Promise<void
   const path = 'settings/store';
   try {
     await setDoc(doc(db, 'settings', 'store'), buildSettingsPayload(settings));
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -425,6 +468,7 @@ export async function saveRewardClaimToCloud(claim: RewardClaim): Promise<void> 
   const path = `reward_claims/${docId}`;
   try {
     await setDoc(doc(db, 'reward_claims', docId), buildRewardClaimPayload(claim));
+    scheduleEmitGlobalSyncSignal();
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -470,6 +514,7 @@ export async function pushAllLocalDataToCloud(data: {
     ...data.customers.map((c) => saveCustomerToCloud(c)),
     ...data.rewardClaims.map((r) => saveRewardClaimToCloud(r)),
   ]);
+  await emitGlobalSyncSignal();
 }
 
 export async function resetCloudStoreCollections(params: {
@@ -512,6 +557,7 @@ export function subscribeAllStoreCollections(callbacks: {
   onExpenses: (expenses: Expense[], removedIds: string[]) => void;
   onRewardClaims: (claims: RewardClaim[], removedIds: string[]) => void;
   onTombstones: (deletedIds: string[]) => void;
+  onSyncSignal?: (signal: { updatedBy: string; lastUpdatedIso: string }) => void;
   onSyncState?: (state: { hasSnapshot: boolean; fromCache: boolean }) => void;
   onError?: (err: Error) => void;
 }): Unsubscribe {
@@ -718,6 +764,33 @@ export function subscribeAllStoreCollections(callbacks: {
     }
   );
 
+  let lastSeenSignalStamp = '';
+  const unsubSyncSignal = onSnapshot(
+    doc(db, 'sync_signals', 'global'),
+    (snap) => {
+      if (!snap.exists() || snap.metadata.hasPendingWrites) return;
+      const data = snap.data() as {
+        updated_by?: string;
+        last_updated?: { toDate?: () => Date } | string;
+      };
+      const updatedBy = String(data?.updated_by || '');
+      if (!updatedBy || updatedBy === DEVICE_SESSION_ID) return;
+      const rawUpdated = data?.last_updated;
+      const iso =
+        rawUpdated && typeof rawUpdated === 'object' && typeof rawUpdated.toDate === 'function'
+          ? rawUpdated.toDate().toISOString()
+          : typeof rawUpdated === 'string'
+            ? rawUpdated
+            : '';
+      if (!iso || iso === lastSeenSignalStamp) return;
+      lastSeenSignalStamp = iso;
+      callbacks.onSyncSignal?.({ updatedBy, lastUpdatedIso: iso });
+    },
+    (error) => {
+      console.warn('Global sync signal listener warning:', error);
+    }
+  );
+
   return () => {
     unsubProducts();
     unsubSettings();
@@ -726,5 +799,6 @@ export function subscribeAllStoreCollections(callbacks: {
     unsubExpenses();
     unsubClaims();
     unsubTombstones();
+    unsubSyncSignal();
   };
 }

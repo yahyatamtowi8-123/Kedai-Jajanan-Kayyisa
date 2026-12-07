@@ -723,6 +723,22 @@ export default function App() {
           return next.length !== prev.length ? next : prev;
         });
       },
+      onSyncSignal: ({ lastUpdatedIso }) => {
+        setFirebaseSyncMeta((prev) => ({
+          ...prev,
+          hasSnapshot: true,
+          fromCache: false,
+          error: null,
+        }));
+        const gasUrl =
+          latestDataRef.current.settings.spreadsheetConfig?.appsScriptUrl?.trim() || '';
+        if (gasUrl && isValidAppsScriptUrl(gasUrl)) {
+          setSpreadsheetSyncMeta((prev) => ({
+            ...prev,
+            lastPulledAt: prev.lastPulledAt || lastUpdatedIso,
+          }));
+        }
+      },
       onSyncState: ({ hasSnapshot, fromCache }) => {
         setFirebaseSyncMeta({
           hasSnapshot,
@@ -1851,6 +1867,7 @@ export default function App() {
               onSaveCredentials={handleSaveCredentials}
               onRestoreBackup={handleRestoreBackup}
               onResetDefaultData={handleResetDefaultData}
+              onImportProductsFromSheet={handleSaveProductsBulk}
             />
           )}
         </AdminLayout>

@@ -141,6 +141,16 @@
         "deletedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["id", "deletedAt"]
+    },
+    "SyncSignal": {
+      "title": "SyncSignal",
+      "description": "Sinyal pembaruan global lintas perangkat dengan server timestamp Firestore",
+      "type": "object",
+      "properties": {
+        "last_updated": { "type": "string", "format": "date-time" },
+        "updated_by": { "type": "string", "minLength": 2, "maxLength": 128 }
+      },
+      "required": ["last_updated", "updated_by"]
     }
   },
   "firestore": {
@@ -175,6 +185,10 @@
     "/tombstones/{entityId}": {
       "schema": { "$ref": "#/entities/Tombstone" },
       "description": "Daftar ID data terhapus untuk sinkronisasi penghapusan lintas perangkat"
+    },
+    "/sync_signals/{signalId}": {
+      "schema": { "$ref": "#/entities/SyncSignal" },
+      "description": "Sinyal timestamp pembaruan global (sync_signals/global) untuk sinkronisasi lintas perangkat"
     }
   }
 }

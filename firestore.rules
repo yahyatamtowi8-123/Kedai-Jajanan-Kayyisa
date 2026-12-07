@@ -185,6 +185,13 @@ service cloud.firestore {
       data.deletedAt is string && data.deletedAt.size() <= 64;
     }
 
+    function isValidSyncSignal(data) {
+      return data.keys().hasAll(['last_updated', 'updated_by']) &&
+      data.keys().hasOnly(['last_updated', 'updated_by']) &&
+      data.last_updated == request.time &&
+      data.updated_by is string && data.updated_by.size() >= 2 && data.updated_by.size() <= 128;
+    }
+
     // 4. Collection Rules (Sinkronisasi Lintas Perangkat & Netlify Tanpa Wajib Login Google Ulang, Tetap Tervalidasi Ketat)
     match /test/connection {
       allow get: if request.time != null;
@@ -254,6 +261,11 @@ service cloud.firestore {
       allow list: if request.time != null;
       allow create, update: if isValidId(entityId) && isValidTombstone(incoming());
       allow delete: if isValidId(entityId);
+    }
+
+    match /sync_signals/{signalId} {
+      allow get: if signalId == 'global' && request.time != null;
+      allow create, update: if signalId == 'global' && isValidSyncSignal(incoming());
     }
   }
 }
