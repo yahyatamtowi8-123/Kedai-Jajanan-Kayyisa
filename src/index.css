@@ -20,6 +20,22 @@
     scroll-behavior: smooth;
   }
 
+  html:fullscreen,
+  html:-webkit-full-screen,
+  body:fullscreen,
+  body:-webkit-full-screen {
+    width: 100%;
+    height: 100%;
+    background-color: #ffffff;
+    overflow-y: auto;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  html::backdrop,
+  body::backdrop {
+    background-color: #fdf2f8;
+  }
+
   h1, h2, h3, .font-display {
     font-family: var(--font-display);
   }

@@ -369,7 +369,7 @@ export function StorefrontView({
       <main className="flex-1">
         {/* Hero Banner */}
         <section className="bg-gradient-to-br from-[#FDF2F8]/85 via-white/80 to-[#FCE7F3]/75 backdrop-blur-[2px] border-b border-pink-100">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-7 sm:py-10 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-6">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 sm:py-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 sm:gap-5">
             <div className="max-w-2xl space-y-2.5 sm:space-y-3">
               <p className="text-xs font-semibold tracking-wide text-pink-700 flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-[#FF1493]" />
@@ -620,7 +620,7 @@ export function StorefrontView({
         {/* Filter Kategori & Katalog Produk */}
         <section
           id="katalog-menu"
-          className="max-w-6xl mx-auto px-4 sm:px-6 py-8 pb-28 space-y-6"
+          className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-6 pb-24 space-y-4 sm:space-y-5"
         >
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4">
             <div
@@ -687,7 +687,10 @@ export function StorefrontView({
               </button>
             </div>
           ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5 sm:gap-6">
+            <div
+              data-testid="product-catalog-grid"
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5"
+            >
               {filteredProducts.map((product) => {
                 const priceOptions = getProductPriceOptions(product);
                 const variations = getProductVariations(product);
@@ -710,9 +713,14 @@ export function StorefrontView({
                 return (
                   <article
                     key={product.id}
-                    className="group rounded-2xl border border-pink-100 bg-white/95 overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-col"
+                    data-testid={`product-card-${product.id}`}
+                    className="group rounded-2xl border border-pink-100 bg-white/95 overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-row items-stretch"
                   >
-                    <div className="aspect-[4/3] w-full relative overflow-hidden">
+                    {/* Gambar Produk di Sebelah Kiri (HP, Tablet & Desktop) */}
+                    <div
+                      data-testid="product-card-image"
+                      className="w-24 sm:w-28 lg:w-36 min-h-[96px] sm:min-h-[112px] shrink-0 relative overflow-hidden bg-pink-50 border-r border-pink-50"
+                    >
                       <ProductArtwork
                         imageUrl={product.imageUrl}
                         artworkId={product.artworkId}
@@ -720,132 +728,132 @@ export function StorefrontView({
                         category={product.category}
                       />
                       {!product.available && (
-                        <div className="absolute inset-0 bg-white/75 backdrop-blur-[1px] flex items-center justify-center">
-                          <span className="px-4 py-1.5 rounded-xl bg-slate-900 text-white text-xs font-bold tracking-wide">
-                            Stok Habis
+                        <div className="absolute inset-0 bg-white/75 backdrop-blur-[1px] flex items-center justify-center p-1.5 text-center">
+                          <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-bold tracking-wide">
+                            Habis
                           </span>
                         </div>
                       )}
                     </div>
 
-                    <div className="p-4 sm:p-5 flex-1 flex flex-col justify-between gap-3.5">
-                      <div className="space-y-2.5">
-                        <div className="space-y-1.5">
-                          <div className="flex items-center justify-between gap-2 text-xs text-slate-500">
-                            <div className="flex items-center gap-2">
-                              <span className="font-medium text-pink-700">{product.category}</span>
-                              <span aria-hidden="true">·</span>
-                              <span
-                                className={
-                                  product.available
-                                    ? 'text-emerald-700 font-medium'
-                                    : 'text-rose-600 font-medium'
-                                }
-                              >
-                                {product.available ? 'Tersedia' : 'Habis'}
-                              </span>
-                            </div>
-                            {totalProductQty > qtyInCart && (
-                              <span className="text-[11px] font-medium text-pink-700">
-                                {totalProductQty} total di keranjang
-                              </span>
-                            )}
+                    {/* Keterangan Produk, Variasi, Pilihan Harga & Tambah di Sebelah Kanan */}
+                    <div
+                      data-testid="product-card-details"
+                      className="flex-1 min-w-0 p-2.5 sm:p-3.5 flex flex-col justify-between gap-1.5 sm:gap-2"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between gap-2 text-[10px] sm:text-[11px] text-slate-500 leading-tight">
+                          <div className="flex items-center gap-1 min-w-0 truncate">
+                            <span className="font-medium text-pink-700">{product.category}</span>
+                            <span aria-hidden="true">·</span>
+                            <span
+                              className={
+                                product.available
+                                  ? 'text-emerald-700 font-medium'
+                                  : 'text-rose-600 font-medium'
+                              }
+                            >
+                              {product.available ? 'Tersedia' : 'Habis'}
+                            </span>
                           </div>
-
-                          <h3 className="font-display text-base sm:text-lg font-bold text-[#231521] leading-snug">
-                            {product.name}
-                          </h3>
-
-                          <p className="text-xs sm:text-sm text-slate-600 leading-relaxed line-clamp-2">
-                            {product.description}
-                          </p>
+                          {totalProductQty > qtyInCart && (
+                            <span className="text-[10px] sm:text-[11px] font-medium text-pink-700 shrink-0 tabular-nums">
+                              {totalProductQty} di keranjang
+                            </span>
+                          )}
                         </div>
 
-                        {/* Pemilih Variasi Menu */}
+                        <h3 className="font-display text-[13px] sm:text-base font-bold text-[#231521] leading-snug line-clamp-1 sm:line-clamp-2">
+                          {product.name}
+                        </h3>
+
+                        {product.description && (
+                          <p className="text-[11px] sm:text-xs text-slate-600 leading-snug line-clamp-1 sm:line-clamp-2">
+                            {product.description}
+                          </p>
+                        )}
+
+                        {/* Pemilih Variasi Menu (Ringkas Inline) */}
                         {variations.length > 0 && (
-                          <div className="space-y-1">
-                            <span className="block text-[11px] font-semibold text-slate-600">
-                              Variasi Menu:
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            <span className="text-[10px] font-medium text-slate-500 mr-0.5">
+                              Varian:
                             </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {variations.map((v) => {
-                                const selected = activeVariation === v;
-                                return (
-                                  <button
-                                    key={v}
-                                    type="button"
-                                    disabled={!product.available}
-                                    onClick={() =>
-                                      setSelectedChoices((prev) => ({
-                                        ...prev,
-                                        [product.id]: {
-                                          ...prev[product.id],
-                                          variation: v,
-                                        },
-                                      }))
-                                    }
-                                    aria-pressed={selected}
-                                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition-colors ${
-                                      selected
-                                        ? 'bg-[#FDF2F8] border-pink-500 text-pink-700'
-                                        : 'bg-white border-pink-100 text-slate-600 hover:border-pink-300'
-                                    }`}
-                                  >
-                                    {v}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            {variations.map((v) => {
+                              const selected = activeVariation === v;
+                              return (
+                                <button
+                                  key={v}
+                                  type="button"
+                                  disabled={!product.available}
+                                  onClick={() =>
+                                    setSelectedChoices((prev) => ({
+                                      ...prev,
+                                      [product.id]: {
+                                        ...prev[product.id],
+                                        variation: v,
+                                      },
+                                    }))
+                                  }
+                                  aria-pressed={selected}
+                                  className={`px-1.5 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-semibold text-left leading-tight max-w-full transition-colors ${
+                                    selected
+                                      ? 'bg-[#FDF2F8] border-pink-500 text-pink-700'
+                                      : 'bg-white border-pink-100 text-slate-600 hover:border-pink-300'
+                                  }`}
+                                >
+                                  {v}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
 
-                        {/* Pemilih Pilihan Harga Jual */}
+                        {/* Pemilih Pilihan Harga Jual (Ringkas Inline) */}
                         {priceOptions.length > 1 && (
-                          <div className="space-y-1">
-                            <span className="block text-[11px] font-semibold text-slate-600">
-                              Pilih Harga:
+                          <div className="flex flex-wrap items-center gap-1 pt-0.5">
+                            <span className="text-[10px] font-medium text-slate-500 mr-0.5">
+                              Harga:
                             </span>
-                            <div className="flex flex-wrap gap-1.5">
-                              {priceOptions.map((opt) => {
-                                const selected = activeOption?.id === opt.id;
-                                return (
-                                  <button
-                                    key={opt.id}
-                                    type="button"
-                                    disabled={!product.available}
-                                    onClick={() =>
-                                      setSelectedChoices((prev) => ({
-                                        ...prev,
-                                        [product.id]: {
-                                          ...prev[product.id],
-                                          priceOptionId: opt.id,
-                                        },
-                                      }))
-                                    }
-                                    aria-pressed={selected}
-                                    className={`px-2.5 py-1 rounded-xl border text-[11px] font-semibold transition-colors ${
-                                      selected
-                                        ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] border-transparent text-white shadow-xs'
-                                        : 'bg-white border-pink-200 text-slate-700 hover:bg-[#FDF2F8]'
-                                    }`}
-                                  >
-                                    {opt.label} · {formatRupiah(opt.price)}
-                                  </button>
-                                );
-                              })}
-                            </div>
+                            {priceOptions.map((opt) => {
+                              const selected = activeOption?.id === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  disabled={!product.available}
+                                  onClick={() =>
+                                    setSelectedChoices((prev) => ({
+                                      ...prev,
+                                      [product.id]: {
+                                        ...prev[product.id],
+                                        priceOptionId: opt.id,
+                                      },
+                                    }))
+                                  }
+                                  aria-pressed={selected}
+                                  className={`px-1.5 py-0.5 rounded-md border text-[10px] sm:text-[11px] font-semibold text-left leading-tight max-w-full transition-colors ${
+                                    selected
+                                      ? 'bg-gradient-to-r from-[#FF1493] to-[#EC4899] border-transparent text-white shadow-xs'
+                                      : 'bg-white border-pink-200 text-slate-700 hover:bg-[#FDF2F8]'
+                                  }`}
+                                >
+                                  {opt.label} · {formatRupiah(opt.price)}
+                                </button>
+                              );
+                            })}
                           </div>
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-3 pt-2 border-t border-pink-50">
-                        <div>
-                          <span className="font-mono text-base font-bold text-[#231521] tabular-nums">
+                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-pink-50">
+                        <div className="min-w-0 flex items-baseline gap-1 flex-nowrap">
+                          <span className="font-mono text-sm sm:text-base font-bold text-[#231521] tabular-nums whitespace-nowrap shrink-0">
                             {formatRupiah(activeOption.price)}
                           </span>
                           {priceOptions.length > 1 && (
-                            <span className="block text-[11px] font-medium text-pink-700">
-                              {activeOption.label}
+                            <span className="text-[10px] sm:text-[11px] font-medium text-pink-700 truncate">
+                              · {activeOption.label}
                             </span>
                           )}
                         </div>
@@ -854,30 +862,30 @@ export function StorefrontView({
                           <button
                             type="button"
                             disabled
-                            className="px-4 py-2 rounded-xl bg-slate-100 text-slate-400 text-xs font-semibold cursor-not-allowed whitespace-nowrap"
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-400 text-[11px] font-semibold cursor-not-allowed whitespace-nowrap shrink-0"
                           >
                             Habis
                           </button>
                         ) : qtyInCart > 0 ? (
-                          <div className="flex items-center rounded-xl border border-pink-300 bg-[#FDF2F8]">
+                          <div className="flex items-center rounded-lg border border-pink-300 bg-[#FDF2F8] shrink-0">
                             <button
                               type="button"
                               onClick={() => onUpdateCartQty(activeCartKey, qtyInCart - 1)}
                               aria-label={`Kurangi ${product.name}`}
-                              className="w-9 h-9 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-l-xl transition-colors"
+                              className="w-7 h-7 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-l-lg transition-colors"
                             >
-                              <Minus className="w-4 h-4" />
+                              <Minus className="w-3 h-3" />
                             </button>
-                            <span className="w-8 text-center text-xs font-mono font-bold text-pink-900 tabular-nums">
+                            <span className="w-6 text-center text-xs font-mono font-bold text-pink-900 tabular-nums">
                               {qtyInCart}
                             </span>
                             <button
                               type="button"
                               onClick={() => onUpdateCartQty(activeCartKey, qtyInCart + 1)}
                               aria-label={`Tambah ${product.name}`}
-                              className="w-9 h-9 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-r-xl transition-colors"
+                              className="w-7 h-7 flex items-center justify-center text-pink-700 hover:bg-pink-100 rounded-r-lg transition-colors"
                             >
-                              <Plus className="w-4 h-4" />
+                              <Plus className="w-3 h-3" />
                             </button>
                           </div>
                         ) : (
@@ -890,10 +898,10 @@ export function StorefrontView({
                               })
                             }
                             aria-label={`Tambah ${product.name} ke keranjang`}
-                            className="inline-flex items-center justify-center gap-1.5 w-10 h-10 sm:w-auto sm:h-auto sm:px-4 sm:py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] hover:brightness-105 text-white text-xs sm:text-sm font-semibold shadow-xs shadow-pink-500/20 transition-all whitespace-nowrap shrink-0"
+                            className="inline-flex items-center justify-center gap-1 px-2.5 py-1.5 sm:px-3 rounded-lg bg-gradient-to-r from-[#FF1493] to-[#EC4899] hover:brightness-105 text-white text-[11px] sm:text-xs font-semibold shadow-xs shadow-pink-500/20 transition-all whitespace-nowrap shrink-0"
                           >
-                            <Plus className="w-4 h-4" />
-                            <span className="hidden sm:inline">Tambah</span>
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Tambah</span>
                           </button>
                         )}
                       </div>

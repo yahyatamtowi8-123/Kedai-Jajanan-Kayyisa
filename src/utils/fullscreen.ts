@@ -131,10 +131,23 @@ export function isFullscreenSupported(): boolean {
   );
 }
 
+export function isDisplayModeFullscreen(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+    return false;
+  }
+  try {
+    return window.matchMedia('(display-mode: fullscreen)').matches;
+  } catch {
+    return false;
+  }
+}
+
 export function isCurrentlyFullscreen(): boolean {
   if (typeof document === 'undefined') return false;
   const doc = document as WebkitDocument;
-  return Boolean(doc.fullscreenElement || doc.webkitFullscreenElement);
+  return Boolean(
+    doc.fullscreenElement || doc.webkitFullscreenElement || isDisplayModeFullscreen()
+  );
 }
 
 export interface EnterFullscreenResult {
@@ -154,45 +167,59 @@ export async function enterFullscreenWithStatus(): Promise<EnterFullscreenResult
     return { entered: false, policyBlocked: true };
   }
 
-  const root = document.documentElement as WebkitElement | null;
-  if (!root) {
+  const candidates = [
+    document.documentElement as WebkitElement | null,
+    document.body as WebkitElement | null,
+  ].filter((el): el is WebkitElement => Boolean(el));
+
+  if (candidates.length === 0) {
     return { entered: false, policyBlocked: true };
   }
 
-  try {
-    if (typeof root.requestFullscreen === 'function') {
-      try {
-        await root.requestFullscreen({ navigationUI: 'hide' });
-      } catch (optErr) {
-        const optMsg = optErr instanceof Error ? optErr.message.toLowerCase() : '';
-        if (optMsg.includes('gesture') || optMsg.includes('permissions')) {
-          throw optErr;
+  let lastError: unknown = null;
+
+  for (const target of candidates) {
+    try {
+      if (typeof target.requestFullscreen === 'function') {
+        try {
+          await target.requestFullscreen({ navigationUI: 'hide' });
+        } catch (optErr) {
+          const optMsg = optErr instanceof Error ? optErr.message.toLowerCase() : '';
+          if (optMsg.includes('gesture') || optMsg.includes('permissions')) {
+            throw optErr;
+          }
+          await target.requestFullscreen();
         }
-        await root.requestFullscreen();
+        const active = isCurrentlyFullscreen();
+        updateFullscreenDebugState({ isFullscreen: active, mandatoryLocked: !active });
+        if (active) {
+          return { entered: true, policyBlocked: false };
+        }
+      } else if (typeof target.webkitRequestFullscreen === 'function') {
+        await Promise.resolve(target.webkitRequestFullscreen());
+        const active = isCurrentlyFullscreen();
+        updateFullscreenDebugState({ isFullscreen: active, mandatoryLocked: !active });
+        if (active) {
+          return { entered: true, policyBlocked: false };
+        }
       }
-      const active = isCurrentlyFullscreen();
-      updateFullscreenDebugState({ isFullscreen: active, mandatoryLocked: !active });
-      return { entered: active, policyBlocked: false };
+    } catch (err) {
+      lastError = err;
+      const errMsg = err instanceof Error ? err.message.toLowerCase() : '';
+      if (errMsg.includes('gesture')) {
+        break;
+      }
     }
-
-    if (typeof root.webkitRequestFullscreen === 'function') {
-      await Promise.resolve(root.webkitRequestFullscreen());
-      const active = isCurrentlyFullscreen();
-      updateFullscreenDebugState({ isFullscreen: active, mandatoryLocked: !active });
-      return { entered: active, policyBlocked: false };
-    }
-
-    return { entered: false, policyBlocked: true };
-  } catch (err) {
-    const active = isCurrentlyFullscreen();
-    updateFullscreenDebugState({ isFullscreen: active });
-    const msg = err instanceof Error ? err.message.toLowerCase() : '';
-    const isPolicyError =
-      !isFullscreenSupported() ||
-      msg.includes('permissions policy') ||
-      msg.includes('disallowed');
-    return { entered: active, policyBlocked: isPolicyError };
   }
+
+  const active = isCurrentlyFullscreen();
+  updateFullscreenDebugState({ isFullscreen: active, mandatoryLocked: !active });
+  const msg = lastError instanceof Error ? lastError.message.toLowerCase() : '';
+  const isPolicyError =
+    !isFullscreenSupported() ||
+    msg.includes('permissions policy') ||
+    msg.includes('disallowed');
+  return { entered: active, policyBlocked: isPolicyError };
 }
 
 export async function enterFullscreenSafe(): Promise<boolean> {

@@ -1,0 +1,26 @@
+{
+  "name": "Kedai Jajanan Kayyisa",
+  "short_name": "Kayyisa",
+  "description": "Katalog pemesanan online jajanan kekinian, seblak, risol mayo, dimsum mentai, dan minuman segar.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "fullscreen",
+  "display_override": ["fullscreen", "standalone"],
+  "orientation": "any",
+  "background_color": "#FDF2F8",
+  "theme_color": "#FF1493",
+  "icons": [
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_wrbcwlwrbcwlwrbc_ff5e5341.jpeg",
+      "sizes": "192x192",
+      "type": "image/jpeg",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/aistudio/Gemini_Generated_Image_wrbcwlwrbcwlwrbc_ff5e5341.jpeg",
+      "sizes": "512x512",
+      "type": "image/jpeg",
+      "purpose": "any"
+    }
+  ]
+}

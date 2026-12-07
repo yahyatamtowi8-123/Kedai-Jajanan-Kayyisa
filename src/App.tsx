@@ -410,8 +410,16 @@ export default function App() {
       }
     };
 
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncFsState();
+      }
+    };
+
     document.addEventListener('fullscreenchange', syncFsState);
     document.addEventListener('webkitfullscreenchange', syncFsState);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+    window.addEventListener('focus', handleVisibilityOrFocus);
 
     if (!hasTriedInitialAutoFsRef.current && !isCurrentlyFullscreen()) {
       hasTriedInitialAutoFsRef.current = true;
@@ -432,7 +440,7 @@ export default function App() {
       }
     }
 
-    const onAnyGesture = () => {
+    const onAnyClick = () => {
       if (!active || fullscreenPolicyBlocked || isCurrentlyFullscreen()) return;
       void requestMandatoryFullscreen(true);
     };
@@ -448,17 +456,17 @@ export default function App() {
       }
     };
 
-    window.addEventListener('click', onAnyGesture, true);
-    window.addEventListener('touchend', onAnyGesture, true);
+    window.addEventListener('click', onAnyClick, true);
     window.addEventListener('keydown', onKeyDownCapture, true);
 
     return () => {
       active = false;
-      window.removeEventListener('click', onAnyGesture, true);
-      window.removeEventListener('touchend', onAnyGesture, true);
+      window.removeEventListener('click', onAnyClick, true);
       window.removeEventListener('keydown', onKeyDownCapture, true);
       document.removeEventListener('fullscreenchange', syncFsState);
       document.removeEventListener('webkitfullscreenchange', syncFsState);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+      window.removeEventListener('focus', handleVisibilityOrFocus);
     };
   }, [fullscreenPolicyBlocked, fullscreenSupported, requestMandatoryFullscreen]);
 

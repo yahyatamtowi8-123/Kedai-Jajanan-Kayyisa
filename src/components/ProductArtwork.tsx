@@ -19,8 +19,8 @@ function IllustratedFood({
 }) {
   if (artworkId === 'cireng') {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#FFF5F8] via-[#FCE7F3] to-[#FFE4E6] flex items-center justify-center p-4">
-        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[210px]" fill="none">
+      <div className="w-full h-full bg-gradient-to-br from-[#FFF5F8] via-[#FCE7F3] to-[#FFE4E6] flex items-center justify-center p-2.5">
+        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[140px]" fill="none">
           <ellipse cx="120" cy="144" rx="84" ry="16" fill="#FBCFE8" />
           <ellipse cx="120" cy="126" rx="76" ry="26" fill="#FFFFFF" stroke="#F472B6" strokeWidth="3" />
           <path d="M68 118C74 96 100 92 114 106C124 116 105 130 82 128C68 127 64 123 68 118Z" fill="#FEF3C7" stroke="#D97706" strokeWidth="2.5" />
@@ -40,8 +40,8 @@ function IllustratedFood({
 
   if (artworkId === 'pisang_nugget') {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#FCE7F3] flex items-center justify-center p-4">
-        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[210px]" fill="none">
+      <div className="w-full h-full bg-gradient-to-br from-[#FFFBEB] via-[#FEF3C7] to-[#FCE7F3] flex items-center justify-center p-2.5">
+        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[140px]" fill="none">
           <ellipse cx="120" cy="144" rx="82" ry="14" fill="#FDE68A" />
           <rect x="46" y="74" width="148" height="64" rx="18" fill="#FFFFFF" stroke="#F472B6" strokeWidth="3" />
           <rect x="64" y="88" width="48" height="24" rx="8" fill="#F59E0B" stroke="#B45309" strokeWidth="2" />
@@ -60,8 +60,8 @@ function IllustratedFood({
 
   if (artworkId === 'kopi_susu') {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#FDF2F8] via-[#FCE7F3] to-[#FFF7ED] flex items-center justify-center p-4">
-        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[210px]" fill="none">
+      <div className="w-full h-full bg-gradient-to-br from-[#FDF2F8] via-[#FCE7F3] to-[#FFF7ED] flex items-center justify-center p-2.5">
+        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[140px]" fill="none">
           <ellipse cx="120" cy="150" rx="54" ry="10" fill="#FBCFE8" />
           <path d="M84 54H156L146 144C145 148 141 151 136 151H104C99 151 95 148 94 144L84 54Z" fill="#FFFBEB" stroke="#DB2777" strokeWidth="3" />
           <path d="M88 86H152L146 140C145 144 142 146 138 146H102C98 146 95 144 94 140L88 86Z" fill="#D97706" fillOpacity="0.25" />
@@ -79,8 +79,8 @@ function IllustratedFood({
 
   if (artworkId === 'strawberry_fizz') {
     return (
-      <div className="w-full h-full bg-gradient-to-br from-[#FDF2F8] via-[#FCE7F3] to-[#FFE4E6] flex items-center justify-center p-4">
-        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[210px]" fill="none">
+      <div className="w-full h-full bg-gradient-to-br from-[#FDF2F8] via-[#FCE7F3] to-[#FFE4E6] flex items-center justify-center p-2.5">
+        <svg viewBox="0 0 240 180" className="w-full h-full max-w-[140px]" fill="none">
           <ellipse cx="120" cy="150" rx="54" ry="10" fill="#FBCFE8" />
           <path d="M86 52H154L145 143C144 147 140 150 135 150H105C100 150 96 147 95 143L86 52Z" fill="#FFF1F2" stroke="#FF1493" strokeWidth="3" />
           <path d="M90 88H150L145 142C144 145 141 147 137 147H103C99 147 96 145 95 142L90 88Z" fill="#F43F5E" fillOpacity="0.72" />
@@ -98,13 +98,13 @@ function IllustratedFood({
   }
 
   return (
-    <div className="w-full h-full bg-gradient-to-br from-[#FDF2F8] to-[#FCE7F3] flex flex-col items-center justify-center gap-2 text-pink-500 p-4">
+    <div className="w-full h-full bg-gradient-to-br from-[#FDF2F8] to-[#FCE7F3] flex flex-col items-center justify-center gap-1.5 text-pink-500 p-2.5">
       {category === 'Minuman' ? (
-        <Coffee className="w-10 h-10 stroke-[1.75]" />
+        <Coffee className="w-8 h-8 stroke-[1.75]" />
       ) : (
-        <UtensilsCrossed className="w-10 h-10 stroke-[1.75]" />
+        <UtensilsCrossed className="w-8 h-8 stroke-[1.75]" />
       )}
-      <span className="text-xs font-medium text-pink-700">{category}</span>
+      <span className="text-[11px] font-medium text-pink-700">{category}</span>
     </div>
   );
 }

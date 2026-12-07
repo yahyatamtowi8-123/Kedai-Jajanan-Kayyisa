@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   canExitFullscreenInUi,
+  isCurrentlyFullscreen,
+  isDisplayModeFullscreen,
   resolveMandatoryFullscreenGate,
   shouldAttemptAutoFullscreen,
 } from './fullscreen';
@@ -97,6 +99,8 @@ test('resolveMandatoryFullscreenGate locks UI whenever supported browser is outs
   );
 
   assert.equal(canExitFullscreenInUi(), false);
+  assert.equal(isDisplayModeFullscreen(), false);
+  assert.equal(isCurrentlyFullscreen(), false);
 });
 
 test('getVoiceConfig uses polite adult female voice for both welcome and order confirmation', () => {
