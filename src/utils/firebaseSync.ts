@@ -4,6 +4,7 @@ import {
   deleteField,
   doc,
   getDoc,
+  getDocs,
   increment,
   limit,
   onSnapshot,
@@ -11,6 +12,7 @@ import {
   serverTimestamp,
   setDoc,
   updateDoc,
+  writeBatch,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
@@ -22,8 +24,14 @@ import {
   sortChatThreadsLatestFirst,
   summarizeThreadAfterMessageMutation,
 } from './chat';
+import {
+  buildVoiceNoteSummaryText,
+  isValidVoiceNoteDataUrl,
+  normalizeVoiceNoteDuration,
+} from './voiceNote';
 import type {
   ChatMessage,
+  ChatMessageType,
   ChatSenderRole,
   ChatThread,
   CustomerAccount,
@@ -908,14 +916,34 @@ export async function sendChatMessageToCloud(params: {
   senderRole: ChatSenderRole;
   senderName: string;
   senderId?: string;
-  text: string;
+  text?: string;
+  messageType?: ChatMessageType;
+  audioDataUrl?: string;
+  audioMimeType?: string;
+  audioDurationSec?: number;
 }): Promise<ChatMessage> {
   const safeThreadId = sanitizeChatId(params.threadId);
   const nowIso = new Date().toISOString();
   const messageId = sanitizeChatId(
     `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
   );
-  const cleanText = ensureMinStr(params.text, 1, CHAT_MESSAGE_MAX_LENGTH, 'Pesan');
+  const isVoice = params.messageType === 'voice' || Boolean(params.audioDataUrl);
+  const safeDuration = isVoice
+    ? normalizeVoiceNoteDuration(params.audioDurationSec ?? 1)
+    : undefined;
+
+  if (isVoice && !isValidVoiceNoteDataUrl(params.audioDataUrl || '')) {
+    throw new Error('Data rekaman voice note tidak valid atau melebihi batas ukuran.');
+  }
+
+  const cleanText = isVoice
+    ? ensureMinStr(
+        params.text || buildVoiceNoteSummaryText(safeDuration || 1),
+        1,
+        CHAT_MESSAGE_MAX_LENGTH,
+        buildVoiceNoteSummaryText(safeDuration || 1)
+      )
+    : ensureMinStr(params.text, 1, CHAT_MESSAGE_MAX_LENGTH, 'Pesan');
   const safeSenderName = ensureMinStr(params.senderName, 1, 100, 'Pengguna');
 
   await ensureChatThreadInCloud({
@@ -931,9 +959,22 @@ export async function sendChatMessageToCloud(params: {
     threadId: safeThreadId,
     senderRole: params.senderRole,
     senderName: safeSenderName,
+    messageType: isVoice ? 'voice' : 'text',
     text: cleanText,
     createdAt: nowIso,
     ...(params.senderId ? { senderId: clampStr(params.senderId, 128) } : {}),
+    ...(isVoice && params.audioDataUrl
+      ? {
+          audioDataUrl: params.audioDataUrl.trim(),
+          audioMimeType: ensureMinStr(
+            params.audioMimeType || 'audio/webm',
+            5,
+            80,
+            'audio/webm'
+          ),
+          audioDurationSec: safeDuration,
+        }
+      : {}),
   };
 
   const msgRef = doc(db, 'chat_threads', safeThreadId, 'messages', messageId);
@@ -1031,6 +1072,39 @@ export async function deleteChatMessageFromCloud(params: {
       OperationType.DELETE,
       `chat_threads/${safeThreadId}/messages/${safeMsgId}`
     );
+  }
+}
+
+export async function deleteChatThreadFromCloud(threadId: string): Promise<void> {
+  const safeThreadId = sanitizeChatId(threadId);
+  const threadPath = `chat_threads/${safeThreadId}`;
+  const messagesCol = collection(db, 'chat_threads', safeThreadId, 'messages');
+
+  try {
+    // Hapus seluruh pesan subkoleksi secara bertahap agar tidak menyisakan orphan docs
+    while (true) {
+      const snap = await getDocs(query(messagesCol, limit(400)));
+      if (snap.empty) break;
+      const batch = writeBatch(db);
+      for (const docSnap of snap.docs) {
+        batch.delete(docSnap.ref);
+      }
+      await batch.commit();
+      if (snap.size < 400) break;
+    }
+
+    await deleteDoc(doc(db, 'chat_threads', safeThreadId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, threadPath);
+  }
+}
+
+export async function deleteChatThreadsBulkFromCloud(
+  threadIds: string[]
+): Promise<void> {
+  const uniqueIds = Array.from(new Set(threadIds.map((id) => sanitizeChatId(id)).filter(Boolean)));
+  for (const tid of uniqueIds) {
+    await deleteChatThreadFromCloud(tid);
   }
 }
 

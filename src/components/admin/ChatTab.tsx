@@ -1,19 +1,31 @@
-import { useMemo, useState, type FormEvent, type KeyboardEvent } from 'react';
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent as ReactPointerEvent,
+} from 'react';
 import {
   ArrowLeft,
+  CheckSquare,
   MessageSquare,
   Phone,
   Search,
-  Send,
+  Square,
+  Trash2,
   User,
+  X,
 } from 'lucide-react';
 import type { ChatMessage, ChatThread } from '../../types';
 import {
-  CHAT_MESSAGE_MAX_LENGTH,
+  LONG_PRESS_SELECT_MS,
   countTotalUnreadForAdmin,
-  validateChatMessageText,
+  selectUniqueThreadIds,
+  toggleThreadSelection,
 } from '../../utils/chat';
 import { formatDateTime } from '../../utils/format';
+import type { VoiceNoteDraft } from '../../utils/voiceNote';
+import { ChatComposerBar } from '../ChatComposerBar';
 import { ChatMessageList } from '../ChatMessageList';
 
 interface ChatTabProps {
@@ -22,13 +34,18 @@ interface ChatTabProps {
   messages: ChatMessage[];
   storeName: string;
   onSelectThread: (threadId: string | null) => void;
-  onSendMessage: (thread: ChatThread, text: string) => Promise<void>;
+  onSendMessage: (
+    thread: ChatThread,
+    payload: { text?: string; voiceNote?: VoiceNoteDraft }
+  ) => Promise<void>;
   onEditMessage: (
     thread: ChatThread,
     message: ChatMessage,
     nextText: string
   ) => Promise<void>;
   onDeleteMessage: (thread: ChatThread, message: ChatMessage) => Promise<void>;
+  onDeleteThread: (threadId: string) => Promise<void>;
+  onDeleteThreadsBulk: (threadIds: string[]) => Promise<void>;
 }
 
 export function ChatTab({
@@ -40,13 +57,42 @@ export function ChatTab({
   onSendMessage,
   onEditMessage,
   onDeleteMessage,
+  onDeleteThread,
+  onDeleteThreadsBulk,
 }: ChatTabProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [replyDraft, setReplyDraft] = useState('');
-  const [isSending, setIsSending] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [selectedThreadIds, setSelectedThreadIds] = useState<string[]>([]);
+  const [confirmDeleteThreadId, setConfirmDeleteThreadId] = useState<string | null>(null);
+  const [confirmBulkDelete, setConfirmBulkDelete] = useState(false);
+  const [isDeleting, setIsDeleting] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
+  const longPressTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pointerStartRef = useRef<{ x: number; y: number } | null>(null);
+  const suppressClickThreadIdRef = useRef<string | null>(null);
+
+  const isSelectionMode = selectedThreadIds.length > 0;
   const totalUnread = useMemo(() => countTotalUnreadForAdmin(threads), [threads]);
+
+  // Sinkronkan ID terpilih jika ada thread yang sudah terhapus dari snapshot real-time
+  useEffect(() => {
+    const validIds = new Set(threads.map((t) => t.id));
+    setSelectedThreadIds((prev) => {
+      const next = prev.filter((id) => validIds.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+    if (confirmDeleteThreadId && !validIds.has(confirmDeleteThreadId)) {
+      setConfirmDeleteThreadId(null);
+    }
+  }, [threads, confirmDeleteThreadId]);
+
+  useEffect(() => {
+    return () => {
+      if (longPressTimerRef.current !== null) {
+        clearTimeout(longPressTimerRef.current);
+      }
+    };
+  }, []);
 
   const filteredThreads = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -64,84 +110,248 @@ export function ChatTab({
     [threads, selectedThreadId]
   );
 
-  const sendReply = async () => {
-    if (!activeThread) return;
-    const check = validateChatMessageText(replyDraft);
-    if (!check.ok) {
-      setErrorMsg(check.error);
+  const allFilteredSelected =
+    filteredThreads.length > 0 &&
+    filteredThreads.every((t) => selectedThreadIds.includes(t.id));
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    pointerStartRef.current = null;
+  };
+
+  const handleThreadPointerDown = (
+    threadId: string,
+    e: ReactPointerEvent<HTMLButtonElement>
+  ) => {
+    if (e.button && e.button !== 0) return;
+    clearLongPressTimer();
+    pointerStartRef.current = { x: e.clientX, y: e.clientY };
+
+    longPressTimerRef.current = setTimeout(() => {
+      longPressTimerRef.current = null;
+      suppressClickThreadIdRef.current = threadId;
+      setConfirmDeleteThreadId(null);
+      setConfirmBulkDelete(false);
+      setDeleteError(null);
+      setSelectedThreadIds((prev) =>
+        prev.includes(threadId) ? prev : [...prev, threadId]
+      );
+    }, LONG_PRESS_SELECT_MS);
+  };
+
+  const handleThreadPointerMove = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!pointerStartRef.current || longPressTimerRef.current === null) return;
+    const dx = Math.abs(e.clientX - pointerStartRef.current.x);
+    const dy = Math.abs(e.clientY - pointerStartRef.current.y);
+    if (dx > 8 || dy > 8) {
+      clearLongPressTimer();
+    }
+  };
+
+  const handleThreadClick = (threadId: string) => {
+    if (suppressClickThreadIdRef.current === threadId) {
+      suppressClickThreadIdRef.current = null;
       return;
     }
-    setIsSending(true);
-    setErrorMsg(null);
-    try {
-      await onSendMessage(activeThread, check.text);
-      setReplyDraft('');
-    } catch {
-      setErrorMsg('Balasan gagal dikirim. Periksa koneksi internet lalu coba lagi.');
-    } finally {
-      setIsSending(false);
+
+    if (isSelectionMode) {
+      setConfirmBulkDelete(false);
+      setSelectedThreadIds((prev) => toggleThreadSelection(prev, threadId));
+      return;
+    }
+
+    setConfirmDeleteThreadId(null);
+    setDeleteError(null);
+    onSelectThread(threadId);
+  };
+
+  const handleExitSelectionMode = () => {
+    setSelectedThreadIds([]);
+    setConfirmBulkDelete(false);
+    setDeleteError(null);
+  };
+
+  const handleToggleSelectAll = () => {
+    setConfirmBulkDelete(false);
+    if (allFilteredSelected) {
+      setSelectedThreadIds([]);
+    } else {
+      setSelectedThreadIds(selectUniqueThreadIds(filteredThreads));
     }
   };
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    void sendReply();
+  const handleConfirmSingleThreadDelete = async (threadId: string) => {
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDeleteThread(threadId);
+      setConfirmDeleteThreadId(null);
+    } catch {
+      setDeleteError('Gagal menghapus chat pelanggan. Periksa koneksi lalu coba lagi.');
+    } finally {
+      setIsDeleting(false);
+    }
   };
 
-  const handleKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      void sendReply();
+  const handleConfirmBulkThreadDelete = async () => {
+    if (selectedThreadIds.length === 0) return;
+    setIsDeleting(true);
+    setDeleteError(null);
+    try {
+      await onDeleteThreadsBulk(selectedThreadIds);
+      setSelectedThreadIds([]);
+      setConfirmBulkDelete(false);
+    } catch {
+      setDeleteError('Sebagian chat gagal dihapus. Periksa koneksi lalu coba lagi.');
+    } finally {
+      setIsDeleting(false);
     }
   };
 
   return (
     <div
       data-testid="admin-chat-tab"
-      className="grid grid-cols-1 md:grid-cols-[310px_1fr] lg:grid-cols-[340px_1fr] gap-4 min-h-[540px] md:h-[calc(100vh-140px)]"
+      className="grid grid-cols-1 md:grid-cols-[320px_1fr] lg:grid-cols-[350px_1fr] gap-4 min-h-[540px] md:h-[calc(100vh-148px)] md:max-h-[780px]"
     >
-      {/* Daftar Utas Pelanggan & Pembeli */}
+      {/* Panel Kiri: Daftar Chat Pelanggan */}
       <section
         aria-label="Daftar percakapan pembeli"
         className={`rounded-3xl border border-pink-100 bg-white/95 shadow-xs flex flex-col overflow-hidden ${
-          activeThread ? 'hidden md:flex' : 'flex'
+          activeThread && !isSelectionMode ? 'hidden md:flex' : 'flex'
         }`}
       >
-        <div className="p-4 border-b border-pink-100 space-y-3 shrink-0">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              <MessageSquare className="w-4 h-4 text-[#FF1493]" />
-              <h2 className="font-display text-sm font-extrabold text-[#231521]">
-                Chat Pelanggan
-              </h2>
-            </div>
-            <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold tabular-nums">
-              <span className="px-2 py-0.5 rounded-lg bg-[#FDF2F8] text-pink-700 border border-pink-200">
-                {threads.length} obrolan
+        {/* Header Daftar Chat / Bar Mode Pilih Banyak */}
+        {isSelectionMode ? (
+          <div
+            data-testid="chat-selection-bar"
+            className="px-4 py-3 border-b border-pink-200 bg-[#FDF2F8] space-y-2.5 shrink-0"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-display text-xs sm:text-sm font-extrabold text-[#231521] tabular-nums">
+                {selectedThreadIds.length} chat ditandai
               </span>
-              {totalUnread > 0 && (
-                <span className="px-2 py-0.5 rounded-lg bg-[#FF1493] text-white">
-                  {totalUnread} baru
-                </span>
-              )}
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handleToggleSelectAll}
+                  disabled={isDeleting}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-pink-200 text-[11px] font-semibold text-pink-700 hover:bg-pink-50 transition-colors"
+                >
+                  {allFilteredSelected ? 'Lepas Semua' : 'Pilih Semua'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExitSelectionMode}
+                  disabled={isDeleting}
+                  data-testid="cancel-selection-btn"
+                  aria-label="Batal mode pilih chat"
+                  className="w-7 h-7 rounded-lg bg-white border border-pink-200 text-slate-600 hover:bg-slate-100 flex items-center justify-center"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
             </div>
-          </div>
 
-          <div className="relative">
-            <Search className="w-4 h-4 text-pink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-            <label htmlFor="admin-chat-search" className="sr-only">
-              Cari obrolan pembeli
-            </label>
-            <input
-              id="admin-chat-search"
-              type="search"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama pembeli atau isi pesan..."
-              className="w-full pl-9 pr-3 py-2 rounded-xl border border-pink-200 bg-[#FDF2F8]/50 text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-pink-400/30"
-            />
+            {confirmBulkDelete ? (
+              <div className="rounded-xl bg-white border border-rose-200 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="text-[11px] font-semibold text-rose-700">
+                  Hapus {selectedThreadIds.length} chat?
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void handleConfirmBulkThreadDelete();
+                    }}
+                    disabled={isDeleting}
+                    data-testid="confirm-bulk-delete-btn"
+                    className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700 disabled:opacity-60"
+                  >
+                    {isDeleting ? 'Menghapus...' : 'Ya, Hapus'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBulkDelete(false)}
+                    disabled={isDeleting}
+                    className="px-2.5 py-1 rounded-lg bg-slate-100 text-slate-700 text-[11px] font-semibold hover:bg-slate-200"
+                  >
+                    Batal
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-[10px] text-slate-600">
+                  Klik chat lain untuk menambah tanda pilihan
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setConfirmBulkDelete(true)}
+                  disabled={isDeleting}
+                  data-testid="bulk-delete-threads-btn"
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700 transition-colors shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Hapus ({selectedThreadIds.length})</span>
+                </button>
+              </div>
+            )}
           </div>
-        </div>
+        ) : (
+          <div className="px-4 py-3.5 border-b border-pink-100 space-y-2.5 shrink-0">
+            <div className="flex items-center justify-between gap-2 min-h-[28px]">
+              <div className="flex items-center gap-2 min-w-0">
+                <MessageSquare className="w-4 h-4 text-[#FF1493] shrink-0" />
+                <h2 className="font-display text-sm font-extrabold text-[#231521] truncate">
+                  Chat Pelanggan
+                </h2>
+              </div>
+              <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold tabular-nums shrink-0">
+                <span className="px-2 py-0.5 rounded-lg bg-[#FDF2F8] text-pink-700 border border-pink-200">
+                  {threads.length}
+                </span>
+                {totalUnread > 0 && (
+                  <span className="px-2 py-0.5 rounded-lg bg-[#FF1493] text-white">
+                    {totalUnread} baru
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="relative">
+              <Search className="w-4 h-4 text-pink-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+              <label htmlFor="admin-chat-search" className="sr-only">
+                Cari obrolan pembeli
+              </label>
+              <input
+                id="admin-chat-search"
+                type="search"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Cari nama atau isi pesan..."
+                className="w-full pl-9 pr-3 py-2 rounded-xl border border-pink-200 bg-[#FDF2F8]/55 text-xs focus:outline-none focus:bg-white focus:ring-2 focus:ring-pink-400/30"
+              />
+            </div>
+
+            {threads.length > 0 && (
+              <p className="text-[10px] text-slate-400 leading-tight">
+                Klik tahan lama pada chat untuk menandai &amp; hapus banyak sekaligus
+              </p>
+            )}
+          </div>
+        )}
+
+        {deleteError && (
+          <div
+            role="alert"
+            className="mx-3 mt-2 rounded-xl border border-rose-200 bg-rose-50 px-3 py-2 text-[11px] font-medium text-rose-700 shrink-0"
+          >
+            {deleteError}
+          </div>
+        )}
 
         <div className="flex-1 overflow-y-auto divide-y divide-pink-50">
           {filteredThreads.length === 0 ? (
@@ -152,7 +362,7 @@ export function ChatTab({
                   ? 'Belum ada pesan dari pembeli'
                   : 'Obrolan tidak ditemukan'}
               </p>
-              <p className="text-[11px] text-slate-500">
+              <p className="text-[11px] text-slate-500 leading-relaxed">
                 {threads.length === 0
                   ? 'Saat pelanggan mengirim chat dari etalase, daftar percakapan muncul di sini secara real-time.'
                   : 'Coba kata kunci pencarian lain.'}
@@ -160,73 +370,158 @@ export function ChatTab({
             </div>
           ) : (
             filteredThreads.map((thread) => {
-              const selected = thread.id === activeThread?.id;
+              const isOpened = thread.id === activeThread?.id;
+              const isChecked = selectedThreadIds.includes(thread.id);
+              const isConfirmingThisDelete = confirmDeleteThreadId === thread.id;
               const unread = Math.max(0, Number(thread.unreadForAdmin) || 0);
+
               return (
-                <button
+                <div
                   key={thread.id}
-                  type="button"
-                  onClick={() => onSelectThread(thread.id)}
-                  data-testid={`chat-thread-${thread.id}`}
-                  aria-label={`Buka obrolan ${thread.customerName}${
-                    unread > 0 ? `, ${unread} pesan belum dibaca` : ''
-                  }`}
-                  className={`w-full px-4 py-3 text-left transition-colors flex items-start gap-3 ${
-                    selected
-                      ? 'bg-[#FDF2F8] border-l-4 border-[#FF1493]'
-                      : 'hover:bg-pink-50/60'
+                  data-testid={`chat-thread-row-${thread.id}`}
+                  className={`transition-colors ${
+                    isChecked
+                      ? 'bg-pink-100/80 border-l-4 border-[#FF1493]'
+                      : isOpened
+                        ? 'bg-[#FDF2F8] border-l-4 border-[#FF1493]'
+                        : 'hover:bg-pink-50/55'
                   }`}
                 >
-                  <div
-                    className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
-                      selected
-                        ? 'bg-gradient-to-br from-[#FF1493] to-[#EC4899] text-white'
-                        : 'bg-pink-100 text-pink-700'
-                    }`}
-                  >
-                    <User className="w-4 h-4" />
-                  </div>
-                  <div className="flex-1 min-w-0 space-y-0.5">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-display text-xs font-bold text-[#231521] truncate">
-                        {thread.customerName}
-                      </span>
-                      <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
-                        {formatDateTime(thread.lastMessageAt)}
-                      </span>
-                    </div>
-                    <div className="flex items-center justify-between gap-2">
-                      <p className="text-[11px] text-slate-600 truncate">
-                        {thread.lastMessageSender === 'admin' ? 'Anda: ' : ''}
-                        {thread.lastMessageText}
-                      </p>
-                      {unread > 0 && (
-                        <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#FF1493] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0 tabular-nums">
-                          {unread}
-                        </span>
+                  <div className="flex items-center gap-1.5 pr-2.5">
+                    <button
+                      type="button"
+                      onPointerDown={(e) => handleThreadPointerDown(thread.id, e)}
+                      onPointerMove={handleThreadPointerMove}
+                      onPointerUp={clearLongPressTimer}
+                      onPointerLeave={clearLongPressTimer}
+                      onPointerCancel={clearLongPressTimer}
+                      onContextMenu={(e) => e.preventDefault()}
+                      onClick={() => handleThreadClick(thread.id)}
+                      data-testid={`chat-thread-${thread.id}`}
+                      aria-pressed={isSelectionMode ? isChecked : undefined}
+                      aria-label={
+                        isSelectionMode
+                          ? `${isChecked ? 'Batalkan tanda' : 'Tandai'} obrolan ${thread.customerName}`
+                          : `Buka obrolan ${thread.customerName}${
+                              unread > 0 ? `, ${unread} pesan belum dibaca` : ''
+                            }`
+                      }
+                      className="flex-1 min-w-0 px-3.5 py-3 text-left flex items-start gap-2.5 select-none"
+                    >
+                      {isSelectionMode ? (
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            isChecked
+                              ? 'bg-[#FF1493] text-white'
+                              : 'bg-white border border-pink-200 text-pink-400'
+                          }`}
+                        >
+                          {isChecked ? (
+                            <CheckSquare className="w-4 h-4" />
+                          ) : (
+                            <Square className="w-4 h-4" />
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                            isOpened
+                              ? 'bg-gradient-to-br from-[#FF1493] to-[#EC4899] text-white'
+                              : 'bg-pink-100 text-pink-700'
+                          }`}
+                        >
+                          <User className="w-4 h-4" />
+                        </div>
                       )}
-                    </div>
-                    <div className="flex items-center gap-2 text-[10px] text-slate-400">
-                      <span className="font-semibold text-pink-700">
-                        {thread.participantType === 'customer' ? 'Akun Terdaftar' : 'Pembeli Tamu'}
-                      </span>
-                      {thread.customerPhone && (
-                        <span className="truncate">· {thread.customerPhone}</span>
-                      )}
-                    </div>
+
+                      <div className="flex-1 min-w-0 space-y-0.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="font-display text-xs font-bold text-[#231521] truncate">
+                            {thread.customerName}
+                          </span>
+                          <span className="text-[10px] text-slate-400 shrink-0 tabular-nums">
+                            {formatDateTime(thread.lastMessageAt)}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="text-[11px] text-slate-600 truncate">
+                            {thread.lastMessageSender === 'admin' ? 'Anda: ' : ''}
+                            {thread.lastMessageText}
+                          </p>
+                          {unread > 0 && !isSelectionMode && (
+                            <span className="min-w-5 h-5 px-1.5 rounded-full bg-[#FF1493] text-white text-[10px] font-mono font-bold flex items-center justify-center shrink-0 tabular-nums">
+                              {unread}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[10px] text-slate-400">
+                          <span className="font-semibold text-pink-700">
+                            {thread.participantType === 'customer' ? 'Akun Terdaftar' : 'Tamu'}
+                          </span>
+                          {thread.customerPhone && (
+                            <span className="truncate">· {thread.customerPhone}</span>
+                          )}
+                        </div>
+                      </div>
+                    </button>
+
+                    {!isSelectionMode && !isConfirmingThisDelete && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDeleteError(null);
+                          setConfirmDeleteThreadId(thread.id);
+                        }}
+                        data-testid={`delete-thread-btn-${thread.id}`}
+                        aria-label={`Hapus chat ${thread.customerName}`}
+                        title={`Hapus chat ${thread.customerName}`}
+                        className="w-8 h-8 rounded-xl border border-pink-100 bg-white text-rose-500 hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700 flex items-center justify-center shrink-0 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                </button>
+
+                  {isConfirmingThisDelete && (
+                    <div className="mx-3 mb-2.5 rounded-xl border border-rose-200 bg-rose-50/90 px-3 py-2 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-semibold text-rose-800 truncate">
+                        Hapus chat {thread.customerName}?
+                      </span>
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            void handleConfirmSingleThreadDelete(thread.id);
+                          }}
+                          disabled={isDeleting}
+                          data-testid={`confirm-delete-thread-${thread.id}`}
+                          className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-bold hover:bg-rose-700 disabled:opacity-60"
+                        >
+                          {isDeleting ? '...' : 'Ya'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteThreadId(null)}
+                          disabled={isDeleting}
+                          className="px-2.5 py-1 rounded-lg bg-white border border-rose-200 text-slate-700 text-[11px] font-semibold hover:bg-slate-50"
+                        >
+                          Batal
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               );
             })
           )}
         </div>
       </section>
 
-      {/* Panel Isi Percakapan Aktif */}
+      {/* Panel Kanan: Ruang Percakapan Aktif */}
       <section
         aria-label="Ruang percakapan aktif"
-        className={`rounded-3xl border border-pink-100 bg-[#FDF2F8]/60 shadow-xs flex flex-col overflow-hidden ${
-          activeThread ? 'flex' : 'hidden md:flex'
+        className={`rounded-3xl border border-pink-100 bg-[#FDF2F8]/65 shadow-xs flex flex-col overflow-hidden ${
+          activeThread && !isSelectionMode ? 'flex' : 'hidden md:flex'
         }`}
       >
         {!activeThread ? (
@@ -237,15 +532,15 @@ export function ChatTab({
             <h3 className="font-display text-base font-bold text-[#231521]">
               Pilih Obrolan Pembeli
             </h3>
-            <p className="text-xs text-slate-600 max-w-sm">
-              Pilih salah satu pembeli di sebelah kiri untuk membalas pertanyaan secara real-time,
-              termasuk mengedit atau menghapus pesan yang sudah terkirim.
+            <p className="text-xs text-slate-600 max-w-sm leading-relaxed">
+              Pilih salah satu pembeli di sebelah kiri untuk membalas teks atau pesan suara secara
+              real-time, maupun menghapus riwayat obrolan.
             </p>
           </div>
         ) : (
           <>
             {/* Header Obrolan Terpilih */}
-            <div className="px-4 py-3 bg-white border-b border-pink-100 flex items-center justify-between gap-3 shrink-0">
+            <div className="px-4 py-3.5 bg-white border-b border-pink-100 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
                 <button
                   type="button"
@@ -267,7 +562,7 @@ export function ChatTab({
                       {activeThread.participantType === 'customer' ? 'Member' : 'Tamu'}
                     </span>
                   </div>
-                  <p className="text-[11px] text-slate-500 flex items-center gap-1.5 truncate">
+                  <p className="text-[11px] text-slate-500 flex items-center gap-1.5 truncate mt-0.5">
                     {activeThread.customerPhone ? (
                       <>
                         <Phone className="w-3 h-3 text-pink-500 shrink-0" />
@@ -280,60 +575,73 @@ export function ChatTab({
                 </div>
               </div>
 
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700 shrink-0">
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-                <span>Real-time</span>
-              </span>
+              <div className="flex items-center gap-2 shrink-0">
+                <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 border border-emerald-200 text-[11px] font-bold text-emerald-700">
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  <span>Real-time</span>
+                </span>
+
+                {confirmDeleteThreadId === activeThread.id ? (
+                  <div className="flex items-center gap-1 bg-rose-50 border border-rose-200 rounded-xl px-2 py-1">
+                    <span className="text-[10px] font-bold text-rose-700">Hapus?</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        void handleConfirmSingleThreadDelete(activeThread.id);
+                      }}
+                      disabled={isDeleting}
+                      className="px-2 py-0.5 rounded-lg bg-rose-600 text-white text-[10px] font-bold hover:bg-rose-700"
+                    >
+                      Ya
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmDeleteThreadId(null)}
+                      disabled={isDeleting}
+                      className="px-2 py-0.5 rounded-lg bg-white text-slate-700 text-[10px] font-semibold border border-rose-200"
+                    >
+                      Batal
+                    </button>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDeleteError(null);
+                      setConfirmDeleteThreadId(activeThread.id);
+                    }}
+                    data-testid="active-thread-delete-btn"
+                    aria-label={`Hapus chat ${activeThread.customerName}`}
+                    title={`Hapus chat ${activeThread.customerName}`}
+                    className="w-9 h-9 rounded-xl border border-rose-200 bg-rose-50/70 text-rose-600 hover:bg-rose-100 flex items-center justify-center transition-colors"
+                  >
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
             </div>
 
             <ChatMessageList
               messages={messages}
               actorRole="admin"
               emptyTitle="Belum ada isi pesan di utas ini"
-              emptyDescription="Kirim sapaan atau info pesanan untuk pelanggan ini."
+              emptyDescription="Kirim sapaan teks atau voice note untuk pelanggan ini."
               onEditMessage={(msg, nextText) =>
                 onEditMessage(activeThread, msg, nextText)
               }
               onDeleteMessage={(msg) => onDeleteMessage(activeThread, msg)}
             />
 
-            <form
-              onSubmit={handleSubmit}
-              className="p-3 sm:p-4 bg-white border-t border-pink-100 space-y-2 shrink-0"
-            >
-              {errorMsg && (
-                <p role="alert" className="text-xs font-medium text-rose-600">
-                  {errorMsg}
-                </p>
-              )}
-              <div className="flex items-end gap-2">
-                <div className="flex-1 min-w-0">
-                  <label htmlFor="admin-chat-reply-input" className="sr-only">
-                    Balas pesan ke {activeThread.customerName}
-                  </label>
-                  <textarea
-                    id="admin-chat-reply-input"
-                    rows={2}
-                    maxLength={CHAT_MESSAGE_MAX_LENGTH}
-                    value={replyDraft}
-                    onChange={(e) => setReplyDraft(e.target.value)}
-                    onKeyDown={handleKeyDown}
-                    disabled={isSending}
-                    placeholder={`Balas ke ${activeThread.customerName}...`}
-                    className="w-full rounded-2xl border border-pink-200 bg-[#FDF2F8]/50 px-3.5 py-2 text-xs sm:text-sm text-[#231521] placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-pink-500/25 focus:border-pink-500 resize-none"
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={isSending || !replyDraft.trim()}
-                  aria-label="Kirim balasan ke pembeli"
-                  className="h-11 px-4 rounded-2xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold shadow-sm shadow-pink-500/20 hover:brightness-105 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-1.5 shrink-0 transition-all"
-                >
-                  <Send className="w-4 h-4" />
-                  <span>{isSending ? 'Mengirim...' : 'Kirim Balasan'}</span>
-                </button>
-              </div>
-            </form>
+            <ChatComposerBar
+              inputId="admin-chat-reply-input"
+              inputLabel={`Balas pesan ke ${activeThread.customerName}`}
+              placeholder={`Balas ke ${activeThread.customerName}...`}
+              sendAriaLabel="Kirim balasan ke pembeli"
+              sendTestId="admin-chat-send-btn"
+              resetTrigger={activeThread.id}
+              helperText="Enter untuk kirim · Klik mic 1x untuk rekam suara"
+              onSend={(payload) => onSendMessage(activeThread, payload)}
+            />
           </>
         )}
       </section>

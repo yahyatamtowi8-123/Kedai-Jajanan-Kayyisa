@@ -191,6 +191,7 @@ export interface OrderNotificationSettings {
 }
 
 export type ChatSenderRole = 'customer' | 'admin';
+export type ChatMessageType = 'text' | 'voice';
 
 export interface ChatThread {
   id: string;
@@ -213,7 +214,11 @@ export interface ChatMessage {
   senderRole: ChatSenderRole;
   senderName: string;
   senderId?: string;
+  messageType?: ChatMessageType;
   text: string;
+  audioDataUrl?: string;
+  audioMimeType?: string;
+  audioDurationSec?: number;
   createdAt: string;
   updatedAt?: string;
   isEdited?: boolean;

@@ -84,6 +84,8 @@ import {
 } from './utils/chat';
 import {
   deleteChatMessageFromCloud,
+  deleteChatThreadFromCloud,
+  deleteChatThreadsBulkFromCloud,
   deleteCustomerFromCloud,
   deleteExpenseFromCloud,
   deleteOrderFromCloud,
@@ -105,6 +107,7 @@ import {
   subscribeCustomerChatThread,
   syncLeaderboardToCloud,
 } from './utils/firebaseSync';
+import type { VoiceNoteDraft } from './utils/voiceNote';
 import { normalizeWhatsAppNumber } from './utils/format';
 import {
   ORDERS_STORAGE_KEY,
@@ -2141,7 +2144,11 @@ export default function App() {
     [customerChatThread]
   );
 
-  const handleCustomerSendChat = async (params: { text: string; guestName?: string }) => {
+  const handleCustomerSendChat = async (params: {
+    text?: string;
+    voiceNote?: VoiceNoteDraft;
+    guestName?: string;
+  }) => {
     await sendChatMessageToCloud({
       threadId: customerChatThreadId,
       participantType: loggedInCustomer ? 'customer' : 'guest',
@@ -2152,6 +2159,10 @@ export default function App() {
       senderName: loggedInCustomer?.name || params.guestName || 'Pembeli Tamu',
       senderId: loggedInCustomer?.id || guestChatThreadId,
       text: params.text,
+      messageType: params.voiceNote ? 'voice' : 'text',
+      audioDataUrl: params.voiceNote?.dataUrl,
+      audioMimeType: params.voiceNote?.mimeType,
+      audioDurationSec: params.voiceNote?.durationSec,
     });
   };
 
@@ -2172,7 +2183,10 @@ export default function App() {
     });
   };
 
-  const handleAdminSendChat = async (thread: ChatThread, text: string) => {
+  const handleAdminSendChat = async (
+    thread: ChatThread,
+    payload: { text?: string; voiceNote?: VoiceNoteDraft }
+  ) => {
     await sendChatMessageToCloud({
       threadId: thread.id,
       participantType: thread.participantType,
@@ -2182,7 +2196,11 @@ export default function App() {
       senderRole: 'admin',
       senderName: `Admin ${settings.storeName}`,
       senderId: credentials.username || 'admin',
-      text,
+      text: payload.text,
+      messageType: payload.voiceNote ? 'voice' : 'text',
+      audioDataUrl: payload.voiceNote?.dataUrl,
+      audioMimeType: payload.voiceNote?.mimeType,
+      audioDurationSec: payload.voiceNote?.durationSec,
     });
   };
 
@@ -2205,6 +2223,22 @@ export default function App() {
       messageId: message.id,
       allMessages: adminChatMessages,
     });
+  };
+
+  const handleAdminDeleteChatThread = async (threadId: string) => {
+    await deleteChatThreadFromCloud(threadId);
+    if (selectedAdminThreadId === threadId) {
+      setSelectedAdminThreadId(null);
+      setAdminChatMessages([]);
+    }
+  };
+
+  const handleAdminDeleteChatThreadsBulk = async (threadIds: string[]) => {
+    await deleteChatThreadsBulkFromCloud(threadIds);
+    if (selectedAdminThreadId && threadIds.includes(selectedAdminThreadId)) {
+      setSelectedAdminThreadId(null);
+      setAdminChatMessages([]);
+    }
   };
 
   return (
@@ -2328,6 +2362,8 @@ export default function App() {
               onSendMessage={handleAdminSendChat}
               onEditMessage={handleAdminEditChat}
               onDeleteMessage={handleAdminDeleteChat}
+              onDeleteThread={handleAdminDeleteChatThread}
+              onDeleteThreadsBulk={handleAdminDeleteChatThreadsBulk}
             />
           )}
           {activeAdminTab === 'customers' && (

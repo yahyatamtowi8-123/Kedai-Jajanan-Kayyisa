@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   BellRing,
@@ -21,6 +21,7 @@ import {
   User,
   UtensilsCrossed,
   X,
+  ZoomIn,
 } from 'lucide-react';
 import type {
   AnnouncementCategory,
@@ -134,9 +135,21 @@ export function StorefrontView({
   const [searchQuery, setSearchQuery] = useState('');
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('Semua');
   const [floatingMenuOpen, setFloatingMenuOpen] = useState(false);
+  const [previewProduct, setPreviewProduct] = useState<Product | null>(null);
   const [selectedChoices, setSelectedChoices] = useState<
     Record<string, { priceOptionId?: string; variation?: string }>
   >({});
+
+  useEffect(() => {
+    if (!previewProduct) return;
+    const handleKeyDown = (e: globalThis.KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPreviewProduct(null);
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [previewProduct]);
 
   const { cartKeyMap, productTotalQtyMap } = useMemo(() => {
     const keyMap = new Map<string, number>();
@@ -853,19 +866,34 @@ export function StorefrontView({
                     data-testid={`product-card-${product.id}`}
                     className="group rounded-2xl border border-pink-100 bg-white/95 overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-row items-stretch"
                   >
-                    {/* Gambar Produk di Sebelah Kiri (HP, Tablet & Desktop) */}
+                    {/* Gambar Produk di Sebelah Kiri (HP, Tablet & Desktop) - Klik untuk Pratinjau Penuh */}
                     <div
                       data-testid="product-card-image"
                       className="w-24 sm:w-28 lg:w-36 min-h-[96px] sm:min-h-[112px] shrink-0 relative overflow-hidden bg-pink-50 border-r border-pink-50"
                     >
-                      <ProductArtwork
-                        imageUrl={product.imageUrl}
-                        artworkId={product.artworkId}
-                        name={product.name}
-                        category={product.category}
-                      />
+                      <button
+                        type="button"
+                        onClick={() => setPreviewProduct(product)}
+                        data-testid={`product-image-btn-${product.id}`}
+                        aria-label={`Lihat gambar penuh ${product.name}`}
+                        title={`Lihat gambar penuh ${product.name}`}
+                        className="relative w-full h-full block text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[#FF1493] cursor-zoom-in"
+                      >
+                        <ProductArtwork
+                          imageUrl={product.imageUrl}
+                          artworkId={product.artworkId}
+                          name={product.name}
+                          category={product.category}
+                        />
+                        <span
+                          aria-hidden="true"
+                          className="absolute bottom-1.5 right-1.5 w-6 h-6 rounded-lg bg-black/45 text-white flex items-center justify-center opacity-75 group-hover:opacity-100 transition-opacity shadow-xs"
+                        >
+                          <ZoomIn className="w-3.5 h-3.5" />
+                        </span>
+                      </button>
                       {!product.available && (
-                        <div className="absolute inset-0 bg-white/75 backdrop-blur-[1px] flex items-center justify-center p-1.5 text-center">
+                        <div className="pointer-events-none absolute inset-0 bg-white/75 backdrop-blur-[1px] flex items-center justify-center p-1.5 text-center">
                           <span className="px-2 py-0.5 rounded-md bg-slate-900 text-white text-[10px] font-bold tracking-wide">
                             Habis
                           </span>
@@ -1221,6 +1249,71 @@ export function StorefrontView({
               </span>
             </div>
           </button>
+        </div>
+      )}
+
+      {/* Modal Pratinjau Gambar Penuh Produk */}
+      {previewProduct && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-xs p-3 sm:p-6"
+          onClick={() => setPreviewProduct(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pratinjau gambar ${previewProduct.name}`}
+            data-testid="product-image-preview-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl rounded-3xl bg-white border border-pink-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+          >
+            <div className="px-4 sm:px-5 py-3 border-b border-pink-100 flex items-center justify-between gap-3 bg-[#FDF2F8]/80 shrink-0">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-pink-700">
+                  {previewProduct.category} · {previewProduct.available ? 'Tersedia' : 'Habis'}
+                </p>
+                <h3 className="font-display text-sm sm:text-base font-extrabold text-[#231521] truncate">
+                  {previewProduct.name}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewProduct(null)}
+                aria-label="Tutup pratinjau gambar produk"
+                data-testid="close-product-image-preview"
+                className="w-9 h-9 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-slate-600 hover:bg-pink-50 hover:text-pink-700 transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-950/95 flex items-center justify-center p-3 sm:p-5 overflow-hidden flex-1 min-h-[240px]">
+              {previewProduct.imageUrl ? (
+                <img
+                  src={previewProduct.imageUrl}
+                  alt={previewProduct.name}
+                  referrerPolicy="no-referrer"
+                  className="max-h-[68vh] w-auto max-w-full object-contain rounded-2xl shadow-lg"
+                />
+              ) : (
+                <div className="w-full max-w-sm aspect-[4/3] rounded-2xl overflow-hidden bg-white shadow-lg">
+                  <ProductArtwork
+                    artworkId={previewProduct.artworkId}
+                    name={previewProduct.name}
+                    category={previewProduct.category}
+                  />
+                </div>
+              )}
+            </div>
+
+            <div className="px-4 sm:px-5 py-3.5 bg-white border-t border-pink-100 flex flex-col sm:flex-row sm:items-center justify-between gap-2 shrink-0">
+              <p className="text-xs text-slate-600 leading-relaxed line-clamp-2">
+                {previewProduct.description || 'Menu pilihan Kedai Jajanan Kayyisa'}
+              </p>
+              <span className="font-mono text-sm sm:text-base font-bold text-[#FF1493] tabular-nums shrink-0">
+                {formatRupiah(getProductPriceOptions(previewProduct)[0].price)}
+              </span>
+            </div>
+          </div>
         </div>
       )}
     </div>
