@@ -7,10 +7,13 @@ import {
   countTotalUnreadForAdmin,
   countUnreadForCustomer,
   detectNewIncomingChatMessages,
+  isVoiceNoteMessage,
   resolveCustomerChatThreadId,
+  selectUniqueThreadIds,
   sortChatMessagesChronologically,
   sortChatThreadsLatestFirst,
   summarizeThreadAfterMessageMutation,
+  toggleThreadSelection,
   validateChatMessageText,
 } from './chat';
 import type { ChatMessage, ChatThread } from '../types';
@@ -32,16 +35,42 @@ test('validateChatMessageText rejects empty and oversized messages', () => {
   });
 });
 
-test('canEditChatMessage and canDeleteChatMessage enforce sender permissions cleanly', () => {
+test('canEditChatMessage and canDeleteChatMessage enforce sender permissions and voice note edit lock', () => {
   assert.equal(canEditChatMessage({ senderRole: 'customer' }, 'customer'), true);
   assert.equal(canEditChatMessage({ senderRole: 'admin' }, 'customer'), false);
   assert.equal(canEditChatMessage({ senderRole: 'customer' }, 'admin'), false);
   assert.equal(canEditChatMessage({ senderRole: 'admin' }, 'admin'), true);
+  assert.equal(
+    canEditChatMessage(
+      {
+        senderRole: 'customer',
+        messageType: 'voice',
+        audioDataUrl: 'data:audio/webm;base64,AAAAABBBBBCCCCCDDDDDEEEEE',
+      },
+      'customer'
+    ),
+    false
+  );
+  assert.equal(isVoiceNoteMessage({ messageType: 'voice' }), true);
 
   assert.equal(canDeleteChatMessage({ senderRole: 'customer' }, 'customer'), true);
   assert.equal(canDeleteChatMessage({ senderRole: 'admin' }, 'customer'), false);
   assert.equal(canDeleteChatMessage({ senderRole: 'customer' }, 'admin'), true);
   assert.equal(canDeleteChatMessage({ senderRole: 'admin' }, 'admin'), true);
+});
+
+test('toggleThreadSelection and selectUniqueThreadIds manage bulk thread selection accurately', () => {
+  let selected = toggleThreadSelection([], 't-1');
+  assert.deepEqual(selected, ['t-1']);
+  selected = toggleThreadSelection(selected, 't-2');
+  assert.deepEqual(selected, ['t-1', 't-2']);
+  selected = toggleThreadSelection(selected, 't-1');
+  assert.deepEqual(selected, ['t-2']);
+
+  assert.deepEqual(
+    selectUniqueThreadIds([{ id: 't-1' }, { id: 't-2' }, { id: 't-1' }]),
+    ['t-1', 't-2']
+  );
 });
 
 test('sortChatMessagesChronologically and summarizeThreadAfterMessageMutation track edits and deletes', () => {

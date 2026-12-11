@@ -55,10 +55,19 @@ export function validateChatMessageText(
   return { ok: true, text: trimmed };
 }
 
+export const LONG_PRESS_SELECT_MS = 450;
+
+export function isVoiceNoteMessage(
+  message: Pick<ChatMessage, 'messageType' | 'audioDataUrl'>
+): boolean {
+  return message.messageType === 'voice' || Boolean(message.audioDataUrl);
+}
+
 export function canEditChatMessage(
-  message: Pick<ChatMessage, 'senderRole'>,
+  message: Pick<ChatMessage, 'senderRole' | 'messageType' | 'audioDataUrl'>,
   actorRole: ChatSenderRole
 ): boolean {
+  if (isVoiceNoteMessage(message)) return false;
   return message.senderRole === actorRole;
 }
 
@@ -67,6 +76,17 @@ export function canDeleteChatMessage(
   actorRole: ChatSenderRole
 ): boolean {
   return message.senderRole === actorRole || actorRole === 'admin';
+}
+
+export function toggleThreadSelection(selectedIds: string[], threadId: string): string[] {
+  if (!threadId) return selectedIds;
+  return selectedIds.includes(threadId)
+    ? selectedIds.filter((id) => id !== threadId)
+    : [...selectedIds, threadId];
+}
+
+export function selectUniqueThreadIds(threads: Pick<ChatThread, 'id'>[]): string[] {
+  return Array.from(new Set(threads.map((t) => t.id).filter(Boolean)));
 }
 
 export function sortChatMessagesChronologically(messages: ChatMessage[]): ChatMessage[] {
@@ -106,8 +126,11 @@ export function summarizeThreadAfterMessageMutation(
       lastMessageAt: fallbackTime,
     };
   }
+  const preview = isVoiceNoteMessage(last)
+    ? last.text || 'Pesan suara'
+    : last.text;
   return {
-    lastMessageText: last.text.slice(0, 160),
+    lastMessageText: preview.slice(0, 160),
     lastMessageSender: last.senderRole,
     lastMessageAt: last.createdAt,
   };

@@ -158,7 +158,7 @@
     },
     "ChatMessage": {
       "title": "ChatMessage",
-      "description": "Pesan teks real-time dalam utas chat pembeli dan admin yang mendukung edit dan hapus",
+      "description": "Pesan teks atau voice note real-time dalam utas chat pembeli dan admin yang mendukung edit dan hapus",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
@@ -166,7 +166,11 @@
         "senderRole": { "type": "string", "enum": ["customer", "admin"] },
         "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
         "senderId": { "type": "string", "maxLength": 128 },
+        "messageType": { "type": "string", "enum": ["text", "voice"] },
         "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "audioDataUrl": { "type": "string", "maxLength": 450000 },
+        "audioMimeType": { "type": "string", "maxLength": 80 },
+        "audioDurationSec": { "type": "number" },
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 },
         "isEdited": { "type": "boolean" },

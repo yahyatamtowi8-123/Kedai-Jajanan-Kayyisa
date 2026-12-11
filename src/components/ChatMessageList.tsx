@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
-import { Check, MessageCircle, Pencil, Trash2, X } from 'lucide-react';
+import { Check, MessageCircle, Mic, Pencil, Trash2, X } from 'lucide-react';
 import type { ChatMessage, ChatSenderRole } from '../types';
 import {
   CHAT_MESSAGE_MAX_LENGTH,
   canDeleteChatMessage,
   canEditChatMessage,
+  isVoiceNoteMessage,
   validateChatMessageText,
 } from '../utils/chat';
+import { formatVoiceNoteDuration } from '../utils/voiceNote';
 import { formatDateTime } from '../utils/format';
 
 interface ChatMessageListProps {
@@ -39,6 +41,7 @@ export function ChatMessageList({
   }, [messages.length]);
 
   const startEditing = (msg: ChatMessage) => {
+    if (!canEditChatMessage(msg, actorRole)) return;
     setConfirmDeleteId(null);
     setActionError(null);
     setEditingError(null);
@@ -92,9 +95,9 @@ export function ChatMessageList({
     return (
       <div
         data-testid="chat-empty-state"
-        className="flex-1 flex flex-col items-center justify-center text-center px-4 py-10 space-y-2.5"
+        className="flex-1 flex flex-col items-center justify-center text-center px-5 py-10 space-y-2.5"
       >
-        <div className="w-12 h-12 rounded-2xl bg-[#FDF2F8] border border-pink-200 flex items-center justify-center text-[#FF1493]">
+        <div className="w-12 h-12 rounded-2xl bg-white border border-pink-200 flex items-center justify-center text-[#FF1493] shadow-xs">
           <MessageCircle className="w-6 h-6" />
         </div>
         <p className="font-display text-sm sm:text-base font-bold text-[#231521]">
@@ -110,7 +113,7 @@ export function ChatMessageList({
   return (
     <div
       data-testid="chat-message-list"
-      className="flex-1 overflow-y-auto px-3 sm:px-4 py-3 space-y-3"
+      className="flex-1 overflow-y-auto px-3.5 sm:px-4 py-3.5 space-y-3"
     >
       {actionError && (
         <div
@@ -123,6 +126,7 @@ export function ChatMessageList({
 
       {messages.map((msg) => {
         const isMine = msg.senderRole === actorRole;
+        const isVoice = isVoiceNoteMessage(msg);
         const canEdit = canEditChatMessage(msg, actorRole);
         const canDelete = canDeleteChatMessage(msg, actorRole);
         const isEditing = editingMessageId === msg.id;
@@ -137,7 +141,7 @@ export function ChatMessageList({
             className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
           >
             <div
-              className={`max-w-[85%] sm:max-w-[75%] rounded-2xl px-3.5 py-2.5 space-y-1.5 shadow-xs ${
+              className={`max-w-[86%] sm:max-w-[76%] rounded-2xl px-3.5 py-2.5 space-y-1.5 shadow-xs ${
                 isMine
                   ? 'bg-gradient-to-br from-[#FF1493] to-[#EC4899] text-white rounded-br-sm'
                   : 'bg-white border border-pink-100 text-[#231521] rounded-bl-sm'
@@ -215,13 +219,41 @@ export function ChatMessageList({
                     </button>
                   </div>
                 </div>
+              ) : isVoice && msg.audioDataUrl ? (
+                <div
+                  data-testid={`chat-voice-bubble-${msg.id}`}
+                  className={`rounded-xl px-2.5 py-2 space-y-1.5 ${
+                    isMine
+                      ? 'bg-white/15 border border-white/25'
+                      : 'bg-[#FDF2F8]/80 border border-pink-100'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2 text-[11px] font-semibold">
+                    <span className="inline-flex items-center gap-1.5">
+                      <Mic className="w-3.5 h-3.5 shrink-0" />
+                      <span>Voice Note</span>
+                    </span>
+                    <span className="font-mono tabular-nums opacity-90">
+                      {formatVoiceNoteDuration(msg.audioDurationSec || 1)}
+                    </span>
+                  </div>
+                  <audio
+                    controls
+                    preload="metadata"
+                    src={msg.audioDataUrl}
+                    aria-label={`Putar pesan suara ${formatVoiceNoteDuration(
+                      msg.audioDurationSec || 1
+                    )}`}
+                    className="w-full min-w-[210px] sm:min-w-[240px] max-w-full h-8"
+                  />
+                </div>
               ) : (
                 <p className="text-xs sm:text-sm whitespace-pre-wrap break-words leading-relaxed">
                   {msg.text}
                 </p>
               )}
 
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5 min-h-[20px]">
                 {msg.isEdited ? (
                   <span
                     className={`text-[10px] italic ${
