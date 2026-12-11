@@ -2,6 +2,15 @@
   command = "npm run build"
   publish = "dist"
 
+[build.environment]
+  # DB_PORT and DB_SSL are marked secret in the project settings, but their values
+  # (a port number and an on/off flag) also show up as ordinary literals in the code
+  # and .env.example, which makes the secrets scan fail the build.
+  SECRETS_SCAN_OMIT_KEYS = "DB_PORT,DB_SSL"
+  # The Firebase web config holds a public client API key (it ships to every browser
+  # in the app bundle); Firebase access is enforced by firestore.rules, not this key.
+  SECRETS_SCAN_OMIT_PATHS = "firebase-applet-config.json"
+
 [[headers]]
   for = "/*"
   [headers.values]
