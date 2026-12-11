@@ -4,7 +4,9 @@ import {
   getCustomerOrderToneSteps,
   isIndonesianVoiceDescriptor,
   pickVoiceDescriptorMatch,
+  resolveNotificationTonePlan,
 } from './voice';
+import { DEFAULT_NOTIFICATION_TONE_URL } from './deviceNotifications';
 
 test('isIndonesianVoiceDescriptor accepts Indonesian codes (id-ID, in-ID, ind) and rejects English voices', () => {
   assert.equal(
@@ -54,3 +56,33 @@ test('getCustomerOrderToneSteps provides distinct chime melodies for confirmed v
   const completedEnd = Math.max(...completed.map((s) => s.offset + s.duration));
   assert.ok(completedEnd > confirmedEnd);
 });
+
+test('resolveNotificationTonePlan uses Pesan Masuk Kayyisa MP3 as default app notification tone', () => {
+  const defaultPlan = resolveNotificationTonePlan({
+    hasCustomMeta: false,
+    cachedCustomUrl: null,
+    notificationSettings: null,
+  });
+  assert.equal(defaultPlan.source, 'default_mp3');
+  assert.equal(defaultPlan.audioUrl, DEFAULT_NOTIFICATION_TONE_URL);
+  assert.equal(defaultPlan.volume, 1);
+
+  const customPlan = resolveNotificationTonePlan({
+    hasCustomMeta: true,
+    cachedCustomUrl: 'blob:custom-tone',
+    notificationSettings: { defaultToneMode: 'default_mp3', toneVolume: 0.75 },
+  });
+  assert.equal(customPlan.source, 'custom');
+  assert.equal(customPlan.audioUrl, 'blob:custom-tone');
+  assert.equal(customPlan.volume, 0.75);
+
+  const synthPlan = resolveNotificationTonePlan({
+    hasCustomMeta: false,
+    cachedCustomUrl: null,
+    notificationSettings: { defaultToneMode: 'gojek_synth', toneVolume: 0.8 },
+  });
+  assert.equal(synthPlan.source, 'default_gojek');
+  assert.equal(synthPlan.audioUrl, undefined);
+  assert.equal(synthPlan.volume, 0.8);
+});
+

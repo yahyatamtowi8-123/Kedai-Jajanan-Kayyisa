@@ -4,6 +4,7 @@ import { AnimatedBackground } from './components/AnimatedBackground';
 import { AuthScreen } from './components/AuthScreen';
 import { CartDrawer } from './components/CartDrawer';
 import { CustomerAccountView } from './components/CustomerAccountView';
+import { CustomerChatModal } from './components/CustomerChatModal';
 import { CustomerOrdersModal } from './components/CustomerOrdersModal';
 import { LoadingOverlay } from './components/LoadingOverlay';
 import { MandatoryFullscreenGate } from './components/MandatoryFullscreenGate';
@@ -14,6 +15,7 @@ import { StorefrontView } from './components/StorefrontView';
 import { AdminLayout, type AdminTabId } from './components/admin/AdminLayout';
 import { DEFAULT_REWARD_SETTINGS, DEFAULT_SPREADSHEET_CONFIG } from './data/seed';
 import { AnnouncementsTab } from './components/admin/AnnouncementsTab';
+import { ChatTab } from './components/admin/ChatTab';
 import { CustomersTab } from './components/admin/CustomersTab';
 import { DashboardTab } from './components/admin/DashboardTab';
 import { FinanceTab } from './components/admin/FinanceTab';
@@ -30,6 +32,8 @@ import {
 import type {
   AdminCredentials,
   CartItem,
+  ChatMessage,
+  ChatThread,
   CheckoutFormValues,
   CustomerAccount,
   Expense,
@@ -73,10 +77,19 @@ import {
   toOrderItems,
 } from './utils/business';
 import {
+  countTotalUnreadForAdmin,
+  countUnreadForCustomer,
+  loadOrCreateGuestChatThreadId,
+  resolveCustomerChatThreadId,
+} from './utils/chat';
+import {
+  deleteChatMessageFromCloud,
   deleteCustomerFromCloud,
   deleteExpenseFromCloud,
   deleteOrderFromCloud,
   deleteProductFromCloud,
+  editChatMessageInCloud,
+  markChatThreadReadInCloud,
   pushAllLocalDataToCloud,
   resetCloudStoreCollections,
   saveCustomerToCloud,
@@ -85,7 +98,11 @@ import {
   saveProductToCloud,
   saveRewardClaimToCloud,
   saveSettingsToCloud,
+  sendChatMessageToCloud,
+  subscribeAllChatThreads,
   subscribeAllStoreCollections,
+  subscribeChatMessages,
+  subscribeCustomerChatThread,
   syncLeaderboardToCloud,
 } from './utils/firebaseSync';
 import { normalizeWhatsAppNumber } from './utils/format';
@@ -121,6 +138,7 @@ import {
   detectNewIncomingOrders,
 } from './utils/syncStatus';
 import {
+  playChatNotificationSound,
   playCustomerOrderNotificationSound,
   playKayyisaVoice,
   playOrderNotificationSound,
@@ -233,6 +251,13 @@ export default function App() {
   const [cart, setCart] = useState<CartItem[]>([]);
   const [isCartOpen, setIsCartOpen] = useState(false);
   const [isMyOrdersOpen, setIsMyOrdersOpen] = useState(false);
+  const [guestChatThreadId] = useState<string>(() => loadOrCreateGuestChatThreadId());
+  const [isCustomerChatOpen, setIsCustomerChatOpen] = useState(false);
+  const [customerChatThread, setCustomerChatThread] = useState<ChatThread | null>(null);
+  const [customerChatMessages, setCustomerChatMessages] = useState<ChatMessage[]>([]);
+  const [adminChatThreads, setAdminChatThreads] = useState<ChatThread[]>([]);
+  const [selectedAdminThreadId, setSelectedAdminThreadId] = useState<string | null>(null);
+  const [adminChatMessages, setAdminChatMessages] = useState<ChatMessage[]>([]);
   const [guestOrderIds, setGuestOrderIds] = useState<string[]>(() => loadGuestOrderIds());
   const [customerAlert, setCustomerAlert] = useState<{
     id: string;
@@ -301,6 +326,14 @@ export default function App() {
     () => customers.find((c) => c.id === customerSessionId) || null,
     [customers, customerSessionId]
   );
+
+  const customerChatThreadId = useMemo(
+    () => resolveCustomerChatThreadId(loggedInCustomer, guestChatThreadId),
+    [loggedInCustomer, guestChatThreadId]
+  );
+
+  const prevCustomerChatUnreadRef = useRef<number | null>(null);
+  const prevAdminChatUnreadMapRef = useRef<Map<string, number> | null>(null);
 
   const myOrders = useMemo(() => {
     const guestSet = new Set(guestOrderIds);
@@ -622,6 +655,7 @@ export default function App() {
       playOrderNotificationSound({
         orderCount: newUnconfirmedOrders.length,
         latestOrderNumber: latestOrder?.orderNumber,
+        notificationSettings: settings.notificationSettings,
       });
       if (latestOrder) {
         void sendDeviceOrderNotification({
@@ -634,7 +668,7 @@ export default function App() {
         });
       }
     }
-  }, [orders, isAdminLoggedIn, settings.storeName]);
+  }, [orders, isAdminLoggedIn, settings.storeName, settings.notificationSettings]);
 
   // Deteksi perubahan status pesanan pelanggan (Diproses = dikonfirmasi, Selesai = selesai) & bunyikan nada notifikasi di aplikasi pelanggan
   useEffect(() => {
@@ -658,6 +692,7 @@ export default function App() {
       if (ord.status === 'Diproses' && prevStatus === 'Menunggu Konfirmasi') {
         playCustomerOrderNotificationSound('confirmed', {
           orderNumber: ord.orderNumber,
+          notificationSettings: settings.notificationSettings,
         });
         const msg = `Pesanan ${ord.orderNumber} telah dikonfirmasi Admin & sedang diproses!`;
         setCustomerAlert({
@@ -678,6 +713,7 @@ export default function App() {
       ) {
         playCustomerOrderNotificationSound('completed', {
           orderNumber: ord.orderNumber,
+          notificationSettings: settings.notificationSettings,
         });
         const readyLabel =
           ord.orderType === 'Antar ke Alamat'
@@ -700,7 +736,132 @@ export default function App() {
     }
 
     prevCustomerOrderStatusRef.current = nextMap;
-  }, [myOrders, isAdminLoggedIn, viewMode, settings.storeName]);
+  }, [myOrders, isAdminLoggedIn, viewMode, settings.storeName, settings.notificationSettings]);
+
+  // Langganan utas chat pelanggan / pembeli tamu (untuk lencana pesan baru & suara masuk)
+  useEffect(() => {
+    prevCustomerChatUnreadRef.current = null;
+    const unsub = subscribeCustomerChatThread(customerChatThreadId, {
+      onThread: (thread) => {
+        setCustomerChatThread(thread);
+        const unread = countUnreadForCustomer(thread);
+        const prev = prevCustomerChatUnreadRef.current;
+        prevCustomerChatUnreadRef.current = unread;
+        if (prev !== null && unread > prev && !isAdminLoggedIn) {
+          playChatNotificationSound({
+            threadId: customerChatThreadId,
+            notificationSettings: latestDataRef.current.settings.notificationSettings,
+          });
+        }
+      },
+      onError: (err) => {
+        console.warn('Customer chat thread listener warning:', err.message);
+      },
+    });
+    return () => unsub();
+  }, [customerChatThreadId, isAdminLoggedIn]);
+
+  // Langganan isi pesan real-time saat modal chat pembeli dibuka
+  useEffect(() => {
+    if (!isCustomerChatOpen) return;
+    const unsub = subscribeChatMessages(customerChatThreadId, {
+      onMessages: (msgs) => {
+        setCustomerChatMessages(msgs);
+      },
+      onError: (err) => {
+        console.warn('Customer chat messages listener warning:', err.message);
+      },
+    });
+    return () => unsub();
+  }, [isCustomerChatOpen, customerChatThreadId]);
+
+  useEffect(() => {
+    if (!isCustomerChatOpen || countUnreadForCustomer(customerChatThread) <= 0) return;
+    void markChatThreadReadInCloud(customerChatThreadId, 'customer').catch(() => {});
+  }, [isCustomerChatOpen, customerChatThreadId, customerChatThread]);
+
+  // Langganan seluruh daftar chat pembeli untuk Admin secara real-time
+  useEffect(() => {
+    if (!isAdminLoggedIn) {
+      setAdminChatThreads([]);
+      prevAdminChatUnreadMapRef.current = null;
+      return;
+    }
+
+    const unsub = subscribeAllChatThreads({
+      onThreads: (threads) => {
+        setAdminChatThreads(threads);
+        setSelectedAdminThreadId((curr) => {
+          if (curr && threads.some((t) => t.id === curr)) return curr;
+          if (typeof window !== 'undefined' && window.innerWidth >= 768 && threads.length > 0) {
+            return threads[0].id;
+          }
+          return null;
+        });
+
+        const prevMap = prevAdminChatUnreadMapRef.current;
+        const nextMap = new Map<string, number>();
+        let increasedThread: ChatThread | null = null;
+        for (const t of threads) {
+          const unread = Math.max(0, Number(t.unreadForAdmin) || 0);
+          nextMap.set(t.id, unread);
+          if (prevMap !== null) {
+            const oldUnread = prevMap.get(t.id) ?? 0;
+            if (unread > oldUnread && t.lastMessageSender === 'customer') {
+              increasedThread = t;
+            }
+          }
+        }
+        prevAdminChatUnreadMapRef.current = nextMap;
+
+        if (increasedThread) {
+          playChatNotificationSound({
+            threadId: increasedThread.id,
+            notificationSettings: latestDataRef.current.settings.notificationSettings,
+          });
+          void sendDeviceOrderNotification({
+            title: `Chat Baru dari ${increasedThread.customerName}`,
+            body: increasedThread.lastMessageText,
+            tag: `chat-${increasedThread.id}`,
+          });
+        }
+      },
+      onError: (err) => {
+        console.warn('Admin chat threads listener warning:', err.message);
+      },
+    });
+    return () => unsub();
+  }, [isAdminLoggedIn]);
+
+  // Langganan pesan real-time untuk thread chat aktif di Admin
+  useEffect(() => {
+    if (!isAdminLoggedIn || viewMode !== 'admin' || activeAdminTab !== 'chat' || !selectedAdminThreadId) {
+      if (!selectedAdminThreadId) {
+        setAdminChatMessages([]);
+      }
+      return;
+    }
+    const unsub = subscribeChatMessages(selectedAdminThreadId, {
+      onMessages: (msgs) => {
+        setAdminChatMessages(msgs);
+      },
+      onError: (err) => {
+        console.warn('Admin chat messages listener warning:', err.message);
+      },
+    });
+    return () => unsub();
+  }, [isAdminLoggedIn, viewMode, activeAdminTab, selectedAdminThreadId]);
+
+  useEffect(() => {
+    if (!isAdminLoggedIn || viewMode !== 'admin' || activeAdminTab !== 'chat' || !selectedAdminThreadId) {
+      return;
+    }
+    const activeThread = adminChatThreads.find((t) => t.id === selectedAdminThreadId);
+    if (!activeThread || (Number(activeThread.unreadForAdmin) || 0) <= 0) {
+      return;
+    }
+    void markChatThreadReadInCloud(selectedAdminThreadId, 'admin').catch(() => {});
+  }, [isAdminLoggedIn, viewMode, activeAdminTab, selectedAdminThreadId, adminChatThreads]);
 
   useEffect(() => {
     document.title = `${settings.storeName} — Jajanan Kekinian & Pemesanan Online`;
@@ -1971,6 +2132,80 @@ export default function App() {
   const pendingOrderCount = orders.filter(
     (o) => o.status === 'Menunggu Konfirmasi'
   ).length;
+  const totalAdminUnreadChat = useMemo(
+    () => countTotalUnreadForAdmin(adminChatThreads),
+    [adminChatThreads]
+  );
+  const customerUnreadChatCount = useMemo(
+    () => countUnreadForCustomer(customerChatThread),
+    [customerChatThread]
+  );
+
+  const handleCustomerSendChat = async (params: { text: string; guestName?: string }) => {
+    await sendChatMessageToCloud({
+      threadId: customerChatThreadId,
+      participantType: loggedInCustomer ? 'customer' : 'guest',
+      customerId: loggedInCustomer?.id,
+      customerName: loggedInCustomer?.name || params.guestName || 'Pembeli Tamu',
+      customerPhone: loggedInCustomer?.phone,
+      senderRole: 'customer',
+      senderName: loggedInCustomer?.name || params.guestName || 'Pembeli Tamu',
+      senderId: loggedInCustomer?.id || guestChatThreadId,
+      text: params.text,
+    });
+  };
+
+  const handleCustomerEditChat = async (message: ChatMessage, nextText: string) => {
+    await editChatMessageInCloud({
+      threadId: customerChatThreadId,
+      messageId: message.id,
+      newText: nextText,
+      allMessages: customerChatMessages,
+    });
+  };
+
+  const handleCustomerDeleteChat = async (message: ChatMessage) => {
+    await deleteChatMessageFromCloud({
+      threadId: customerChatThreadId,
+      messageId: message.id,
+      allMessages: customerChatMessages,
+    });
+  };
+
+  const handleAdminSendChat = async (thread: ChatThread, text: string) => {
+    await sendChatMessageToCloud({
+      threadId: thread.id,
+      participantType: thread.participantType,
+      customerId: thread.customerId,
+      customerName: thread.customerName,
+      customerPhone: thread.customerPhone,
+      senderRole: 'admin',
+      senderName: `Admin ${settings.storeName}`,
+      senderId: credentials.username || 'admin',
+      text,
+    });
+  };
+
+  const handleAdminEditChat = async (
+    thread: ChatThread,
+    message: ChatMessage,
+    nextText: string
+  ) => {
+    await editChatMessageInCloud({
+      threadId: thread.id,
+      messageId: message.id,
+      newText: nextText,
+      allMessages: adminChatMessages,
+    });
+  };
+
+  const handleAdminDeleteChat = async (thread: ChatThread, message: ChatMessage) => {
+    await deleteChatMessageFromCloud({
+      threadId: thread.id,
+      messageId: message.id,
+      allMessages: adminChatMessages,
+    });
+  };
 
   return (
     <>
@@ -2049,6 +2284,7 @@ export default function App() {
           activeTab={activeAdminTab}
           onSelectTab={setActiveAdminTab}
           pendingOrderCount={pendingOrderCount}
+          unreadChatCount={totalAdminUnreadChat}
           customerCount={customers.length}
           settings={settings}
           syncStatus={syncStatus}
@@ -2080,6 +2316,18 @@ export default function App() {
               settings={settings}
               onUpdateStatus={handleUpdateOrderStatus}
               onDeleteOrder={handleDeleteOrder}
+            />
+          )}
+          {activeAdminTab === 'chat' && (
+            <ChatTab
+              threads={adminChatThreads}
+              selectedThreadId={selectedAdminThreadId}
+              messages={adminChatMessages}
+              storeName={settings.storeName}
+              onSelectThread={setSelectedAdminThreadId}
+              onSendMessage={handleAdminSendChat}
+              onEditMessage={handleAdminEditChat}
+              onDeleteMessage={handleAdminDeleteChat}
             />
           )}
           {activeAdminTab === 'customers' && (
@@ -2152,6 +2400,8 @@ export default function App() {
           onUpdateCartQty={handleUpdateCartQty}
           onOpenCart={() => setIsCartOpen(true)}
           onOpenMyOrders={() => setIsMyOrdersOpen(true)}
+          onOpenChat={() => setIsCustomerChatOpen(true)}
+          unreadChatCount={customerUnreadChatCount}
           myOrdersCount={myOrders.length}
           unconfirmedMyOrdersCount={unconfirmedMyOrdersCount}
           customerAlert={customerAlert}
@@ -2182,6 +2432,17 @@ export default function App() {
         onUpdateQty={handleUpdateCartQty}
         onRemoveItem={handleRemoveCartItem}
         onCheckout={handleCustomerCheckout}
+      />
+
+      <CustomerChatModal
+        isOpen={isCustomerChatOpen}
+        storeName={settings.storeName}
+        customer={loggedInCustomer}
+        messages={customerChatMessages}
+        onClose={() => setIsCustomerChatOpen(false)}
+        onSendMessage={handleCustomerSendChat}
+        onEditMessage={handleCustomerEditChat}
+        onDeleteMessage={handleCustomerDeleteChat}
       />
 
       <CustomerOrdersModal

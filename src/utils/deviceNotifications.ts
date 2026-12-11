@@ -1,4 +1,11 @@
-import type { SyncedNotificationTone } from '../types';
+import type {
+  OrderNotificationSettings,
+  SyncedNotificationTone,
+} from '../types';
+
+export const DEFAULT_NOTIFICATION_TONE_URL =
+  '/assets/aistudio/Pesan_Masuk_Kayyisa_5e19b248.mp3';
+export const DEFAULT_NOTIFICATION_TONE_NAME = 'Pesan Masuk Kayyisa.mp3';
 
 const DEVICE_NOTIF_ENABLED_KEY = 'kayyisa_device_notif_enabled_v1';
 const CUSTOM_TONE_META_KEY = 'kayyisa_custom_notif_tone_meta_v1';
@@ -9,6 +16,22 @@ const IDB_CUSTOM_KEY = 'custom_order_tone';
 
 export const MAX_CUSTOM_AUDIO_BYTES = 5 * 1024 * 1024; // 5 MB
 export const MAX_CLOUD_AUDIO_DATA_URL_LENGTH = 440_000; // Aman untuk dokumen Firestore < 1 MB
+
+export function normalizeOrderNotificationSettings(
+  input?: Partial<OrderNotificationSettings> | null
+): OrderNotificationSettings {
+  const rawVol = Number(input?.toneVolume);
+  const clampedVol = Number.isFinite(rawVol)
+    ? Math.max(0.25, Math.min(1, Math.round(rawVol * 20) / 20))
+    : 1;
+  return {
+    orderToneEnabled: input?.orderToneEnabled !== false,
+    customerOrderToneEnabled: input?.customerOrderToneEnabled !== false,
+    chatToneEnabled: input?.chatToneEnabled !== false,
+    toneVolume: clampedVol,
+    defaultToneMode: input?.defaultToneMode === 'gojek_synth' ? 'gojek_synth' : 'default_mp3',
+  };
+}
 
 const ALLOWED_AUDIO_EXTENSIONS = new Set([
   'mp3',

@@ -128,12 +128,51 @@
         "waAdminOpeningTemplate": { "type": "string", "maxLength": 350 },
         "waAdminClosingTemplate": { "type": "string", "maxLength": 350 },
         "customNotificationTone": { "type": "object" },
+        "notificationSettings": { "type": "object" },
         "rewardSettings": { "type": "object" },
         "spreadsheetConfig": { "type": "object" },
         "announcements": { "type": "array" },
         "updatedAt": { "type": "string", "maxLength": 64 }
       },
       "required": ["storeName"]
+    },
+    "ChatThread": {
+      "title": "ChatThread",
+      "description": "Utas percakapan real-time antara pembeli/pelanggan dan admin toko",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantType": { "type": "string", "enum": ["customer", "guest"] },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 20 },
+        "lastMessageText": { "type": "string", "maxLength": 160 },
+        "lastMessageSender": { "type": "string", "enum": ["customer", "admin"] },
+        "lastMessageAt": { "type": "string", "maxLength": 64 },
+        "unreadForAdmin": { "type": "number" },
+        "unreadForCustomer": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "participantType", "customerName", "lastMessageText", "lastMessageAt", "unreadForAdmin", "unreadForCustomer", "createdAt", "updatedAt"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Pesan teks real-time dalam utas chat pembeli dan admin yang mendukung edit dan hapus",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "threadId": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderRole": { "type": "string", "enum": ["customer", "admin"] },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 1000 },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "isEdited": { "type": "boolean" },
+        "editedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "threadId", "senderRole", "senderName", "text", "createdAt"]
     },
     "Tombstone": {
       "title": "Tombstone",
@@ -184,6 +223,14 @@
     "/settings/{settingId}": {
       "schema": { "$ref": "#/entities/StoreSettings" },
       "description": "Pengaturan identitas kedai dan program reward"
+    },
+    "/chat_threads/{threadId}": {
+      "schema": { "$ref": "#/entities/ChatThread" },
+      "description": "Daftar utas percakapan real-time antara pembeli dan admin"
+    },
+    "/chat_threads/{threadId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Subkoleksi pesan real-time dalam utas chat pembeli dan admin"
     },
     "/tombstones/{entityId}": {
       "schema": { "$ref": "#/entities/Tombstone" },

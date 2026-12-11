@@ -3,6 +3,7 @@ import type {
   CustomerAccount,
   Expense,
   Order,
+  OrderNotificationSettings,
   Product,
   RewardSettings,
   SpreadsheetSyncConfig,
@@ -19,6 +20,14 @@ export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
   ],
   autoAnnounceEndOfMonth: true,
   announcedMonthKey: '',
+};
+
+export const DEFAULT_ORDER_NOTIFICATION_SETTINGS: OrderNotificationSettings = {
+  orderToneEnabled: true,
+  customerOrderToneEnabled: true,
+  chatToneEnabled: true,
+  toneVolume: 1,
+  defaultToneMode: 'default_mp3',
 };
 
 function readViteEnvVar(key: string): string {
@@ -54,6 +63,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     'Halo Kak *{customerName}*, kabar baik dari *{storeName}*! Pesanan Anda *{orderNumber}* sudah selesai disiapkan dan *{deliveryStatusText}*.',
   waAdminClosingTemplate:
     'Terima kasih sudah berbelanja di *Kedai Jajanan Kayyisa*! Kabari kami jika ada catatan tambahan ya.',
+  notificationSettings: DEFAULT_ORDER_NOTIFICATION_SETTINGS,
   rewardSettings: DEFAULT_REWARD_SETTINGS,
   spreadsheetConfig: DEFAULT_SPREADSHEET_CONFIG,
   announcements: [],

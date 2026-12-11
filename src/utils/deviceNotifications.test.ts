@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  DEFAULT_NOTIFICATION_TONE_URL,
   formatAudioFileSize,
   isValidCloudToneDataUrl,
   MAX_CLOUD_AUDIO_DATA_URL_LENGTH,
   MAX_CUSTOM_AUDIO_BYTES,
+  normalizeOrderNotificationSettings,
   validateCustomAudioFile,
 } from './deviceNotifications';
 import { getDefaultGojekToneSteps } from './voice';
@@ -69,4 +71,30 @@ test('isValidCloudToneDataUrl enforces base64 audio data URI and Firestore doc l
   const oversized = `data:audio/mpeg;base64,${'A'.repeat(MAX_CLOUD_AUDIO_DATA_URL_LENGTH)}`;
   assert.equal(isValidCloudToneDataUrl(oversized), false);
 });
+
+test('normalizeOrderNotificationSettings enforces defaults, clamps volume, and points to uploaded MP3', () => {
+  assert.equal(
+    DEFAULT_NOTIFICATION_TONE_URL,
+    '/assets/aistudio/Pesan_Masuk_Kayyisa_5e19b248.mp3'
+  );
+  const def = normalizeOrderNotificationSettings(null);
+  assert.deepEqual(def, {
+    orderToneEnabled: true,
+    customerOrderToneEnabled: true,
+    chatToneEnabled: true,
+    toneVolume: 1,
+    defaultToneMode: 'default_mp3',
+  });
+
+  const clamped = normalizeOrderNotificationSettings({
+    orderToneEnabled: false,
+    toneVolume: 0.05,
+    defaultToneMode: 'gojek_synth',
+  });
+  assert.equal(clamped.orderToneEnabled, false);
+  assert.equal(clamped.customerOrderToneEnabled, true);
+  assert.equal(clamped.toneVolume, 0.25);
+  assert.equal(clamped.defaultToneMode, 'gojek_synth');
+});
+
 

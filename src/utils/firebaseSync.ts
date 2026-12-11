@@ -1,14 +1,31 @@
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
+  getDoc,
+  increment,
+  limit,
   onSnapshot,
+  query,
   serverTimestamp,
   setDoc,
+  updateDoc,
   type Unsubscribe,
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
+import { normalizeOrderNotificationSettings } from './deviceNotifications';
+import {
+  CHAT_MESSAGE_MAX_LENGTH,
+  sanitizeChatId,
+  sortChatMessagesChronologically,
+  sortChatThreadsLatestFirst,
+  summarizeThreadAfterMessageMutation,
+} from './chat';
 import type {
+  ChatMessage,
+  ChatSenderRole,
+  ChatThread,
   CustomerAccount,
   Expense,
   MonthlyWinner,
@@ -264,6 +281,11 @@ function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> 
       dataUrl: safeData,
       updatedAt: clampStr(t.updatedAt || new Date().toISOString(), 64),
     };
+  }
+  if (settings.notificationSettings && typeof settings.notificationSettings === 'object') {
+    payload.notificationSettings = normalizeOrderNotificationSettings(
+      settings.notificationSettings
+    );
   }
   if (settings.updatedAt) {
     payload.updatedAt = clampStr(settings.updatedAt, 64);
@@ -815,4 +837,297 @@ export function subscribeAllStoreCollections(callbacks: {
     unsubTombstones();
     unsubSyncSignal();
   };
+}
+
+export async function ensureChatThreadInCloud(params: {
+  threadId: string;
+  participantType: 'customer' | 'guest';
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+}): Promise<ChatThread> {
+  const safeThreadId = sanitizeChatId(params.threadId);
+  const threadRef = doc(db, 'chat_threads', safeThreadId);
+  const path = `chat_threads/${safeThreadId}`;
+  const nowIso = new Date().toISOString();
+  const safeName = ensureMinStr(params.customerName, 1, 100, 'Pembeli Tamu');
+  const safePhone = params.customerPhone ? clampStr(params.customerPhone.trim(), 20) : undefined;
+  const safeCustomerId = params.customerId ? clampStr(params.customerId.trim(), 128) : undefined;
+
+  try {
+    const snap = await getDoc(threadRef);
+    if (!snap.exists()) {
+      const created: ChatThread = {
+        id: safeThreadId,
+        participantType: params.participantType === 'customer' ? 'customer' : 'guest',
+        customerName: safeName,
+        lastMessageText: 'Belum ada pesan',
+        lastMessageAt: nowIso,
+        unreadForAdmin: 0,
+        unreadForCustomer: 0,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+        ...(safeCustomerId ? { customerId: safeCustomerId } : {}),
+        ...(safePhone ? { customerPhone: safePhone } : {}),
+      };
+      await setDoc(threadRef, stripUndefinedDeep(created));
+      return created;
+    }
+
+    const existing = snap.data() as ChatThread;
+    const patch: Record<string, unknown> = {};
+    if (safeName && safeName !== existing.customerName) {
+      patch.customerName = safeName;
+    }
+    if (safePhone && safePhone !== existing.customerPhone) {
+      patch.customerPhone = safePhone;
+    }
+    if (safeCustomerId && safeCustomerId !== existing.customerId) {
+      patch.customerId = safeCustomerId;
+    }
+    if (params.participantType !== existing.participantType) {
+      patch.participantType = params.participantType;
+    }
+    if (Object.keys(patch).length > 0) {
+      patch.updatedAt = nowIso;
+      await updateDoc(threadRef, patch);
+      return { ...existing, ...patch } as ChatThread;
+    }
+    return existing;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function sendChatMessageToCloud(params: {
+  threadId: string;
+  participantType: 'customer' | 'guest';
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  senderRole: ChatSenderRole;
+  senderName: string;
+  senderId?: string;
+  text: string;
+}): Promise<ChatMessage> {
+  const safeThreadId = sanitizeChatId(params.threadId);
+  const nowIso = new Date().toISOString();
+  const messageId = sanitizeChatId(
+    `msg-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`
+  );
+  const cleanText = ensureMinStr(params.text, 1, CHAT_MESSAGE_MAX_LENGTH, 'Pesan');
+  const safeSenderName = ensureMinStr(params.senderName, 1, 100, 'Pengguna');
+
+  await ensureChatThreadInCloud({
+    threadId: safeThreadId,
+    participantType: params.participantType,
+    customerId: params.customerId,
+    customerName: params.customerName,
+    customerPhone: params.customerPhone,
+  });
+
+  const message: ChatMessage = {
+    id: messageId,
+    threadId: safeThreadId,
+    senderRole: params.senderRole,
+    senderName: safeSenderName,
+    text: cleanText,
+    createdAt: nowIso,
+    ...(params.senderId ? { senderId: clampStr(params.senderId, 128) } : {}),
+  };
+
+  const msgRef = doc(db, 'chat_threads', safeThreadId, 'messages', messageId);
+  const threadRef = doc(db, 'chat_threads', safeThreadId);
+
+  try {
+    await setDoc(msgRef, stripUndefinedDeep(message));
+    const threadUpdate: Record<string, unknown> = {
+      lastMessageText: clampStr(cleanText, 160),
+      lastMessageSender: params.senderRole,
+      lastMessageAt: nowIso,
+      updatedAt: nowIso,
+      unreadForAdmin: params.senderRole === 'customer' ? increment(1) : 0,
+      unreadForCustomer: params.senderRole === 'admin' ? increment(1) : 0,
+    };
+    await updateDoc(threadRef, threadUpdate);
+    return message;
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.WRITE,
+      `chat_threads/${safeThreadId}/messages/${messageId}`
+    );
+  }
+}
+
+export async function editChatMessageInCloud(params: {
+  threadId: string;
+  messageId: string;
+  newText: string;
+  allMessages: ChatMessage[];
+}): Promise<void> {
+  const safeThreadId = sanitizeChatId(params.threadId);
+  const safeMsgId = sanitizeChatId(params.messageId);
+  const cleanText = ensureMinStr(params.newText, 1, CHAT_MESSAGE_MAX_LENGTH, 'Pesan');
+  const nowIso = new Date().toISOString();
+
+  const msgRef = doc(db, 'chat_threads', safeThreadId, 'messages', safeMsgId);
+  const threadRef = doc(db, 'chat_threads', safeThreadId);
+
+  try {
+    await updateDoc(msgRef, {
+      text: cleanText,
+      updatedAt: nowIso,
+      isEdited: true,
+      editedAt: nowIso,
+    });
+
+    const updatedList = params.allMessages.map((m) =>
+      m.id === safeMsgId ? { ...m, text: cleanText, isEdited: true, editedAt: nowIso } : m
+    );
+    const sorted = sortChatMessagesChronologically(updatedList);
+    const latest = sorted[sorted.length - 1];
+    if (latest && latest.id === safeMsgId) {
+      await updateDoc(threadRef, {
+        lastMessageText: clampStr(cleanText, 160),
+        updatedAt: nowIso,
+      });
+    }
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.UPDATE,
+      `chat_threads/${safeThreadId}/messages/${safeMsgId}`
+    );
+  }
+}
+
+export async function deleteChatMessageFromCloud(params: {
+  threadId: string;
+  messageId: string;
+  allMessages: ChatMessage[];
+}): Promise<void> {
+  const safeThreadId = sanitizeChatId(params.threadId);
+  const safeMsgId = sanitizeChatId(params.messageId);
+  const nowIso = new Date().toISOString();
+
+  const msgRef = doc(db, 'chat_threads', safeThreadId, 'messages', safeMsgId);
+  const threadRef = doc(db, 'chat_threads', safeThreadId);
+
+  try {
+    await deleteDoc(msgRef);
+    const remaining = params.allMessages.filter((m) => m.id !== safeMsgId);
+    const summary = summarizeThreadAfterMessageMutation(remaining, nowIso);
+    const threadPatch: Record<string, unknown> = {
+      lastMessageText: clampStr(summary.lastMessageText, 160),
+      lastMessageAt: summary.lastMessageAt,
+      updatedAt: nowIso,
+      lastMessageSender: summary.lastMessageSender ? summary.lastMessageSender : deleteField(),
+    };
+    await updateDoc(threadRef, threadPatch);
+  } catch (error) {
+    handleFirestoreError(
+      error,
+      OperationType.DELETE,
+      `chat_threads/${safeThreadId}/messages/${safeMsgId}`
+    );
+  }
+}
+
+export async function markChatThreadReadInCloud(
+  threadId: string,
+  readerRole: ChatSenderRole
+): Promise<void> {
+  const safeThreadId = sanitizeChatId(threadId);
+  const threadRef = doc(db, 'chat_threads', safeThreadId);
+  const path = `chat_threads/${safeThreadId}`;
+  try {
+    const snap = await getDoc(threadRef);
+    if (!snap.exists()) return;
+    const data = snap.data() as ChatThread;
+    if (readerRole === 'admin' && (Number(data.unreadForAdmin) || 0) === 0) return;
+    if (readerRole === 'customer' && (Number(data.unreadForCustomer) || 0) === 0) return;
+
+    await updateDoc(threadRef, {
+      ...(readerRole === 'admin' ? { unreadForAdmin: 0 } : { unreadForCustomer: 0 }),
+      updatedAt: new Date().toISOString(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, path);
+  }
+}
+
+export function subscribeAllChatThreads(callbacks: {
+  onThreads: (threads: ChatThread[]) => void;
+  onError?: (err: Error) => void;
+}): Unsubscribe {
+  const q = query(collection(db, 'chat_threads'), limit(100));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const threads = sortChatThreadsLatestFirst(
+        snap.docs.map((d) => d.data() as ChatThread)
+      );
+      callbacks.onThreads(threads);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'chat_threads');
+      } catch (wrapped) {
+        callbacks.onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
+export function subscribeCustomerChatThread(
+  threadId: string,
+  callbacks: {
+    onThread: (thread: ChatThread | null) => void;
+    onError?: (err: Error) => void;
+  }
+): Unsubscribe {
+  const safeThreadId = sanitizeChatId(threadId);
+  const path = `chat_threads/${safeThreadId}`;
+  return onSnapshot(
+    doc(db, 'chat_threads', safeThreadId),
+    (snap) => {
+      callbacks.onThread(snap.exists() ? (snap.data() as ChatThread) : null);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.GET, path);
+      } catch (wrapped) {
+        callbacks.onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+
+export function subscribeChatMessages(
+  threadId: string,
+  callbacks: {
+    onMessages: (messages: ChatMessage[]) => void;
+    onError?: (err: Error) => void;
+  }
+): Unsubscribe {
+  const safeThreadId = sanitizeChatId(threadId);
+  const path = `chat_threads/${safeThreadId}/messages`;
+  const q = query(collection(db, 'chat_threads', safeThreadId, 'messages'), limit(200));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const messages = sortChatMessagesChronologically(
+        snap.docs.map((d) => d.data() as ChatMessage)
+      );
+      callbacks.onMessages(messages);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, path);
+      } catch (wrapped) {
+        callbacks.onError?.(wrapped as Error);
+      }
+    }
+  );
 }

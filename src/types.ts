@@ -180,6 +180,46 @@ export interface SyncedNotificationTone {
   updatedAt: string;
 }
 
+export type NotificationDefaultToneMode = 'default_mp3' | 'gojek_synth';
+
+export interface OrderNotificationSettings {
+  orderToneEnabled: boolean;
+  customerOrderToneEnabled: boolean;
+  chatToneEnabled: boolean;
+  toneVolume: number; // 0.25 - 1.0
+  defaultToneMode: NotificationDefaultToneMode;
+}
+
+export type ChatSenderRole = 'customer' | 'admin';
+
+export interface ChatThread {
+  id: string;
+  participantType: 'customer' | 'guest';
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  lastMessageText: string;
+  lastMessageSender?: ChatSenderRole;
+  lastMessageAt: string;
+  unreadForAdmin: number;
+  unreadForCustomer: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  threadId: string;
+  senderRole: ChatSenderRole;
+  senderName: string;
+  senderId?: string;
+  text: string;
+  createdAt: string;
+  updatedAt?: string;
+  isEdited?: boolean;
+  editedAt?: string;
+}
+
 export interface StoreSettings {
   storeName: string;
   tagline: string;
@@ -191,6 +231,7 @@ export interface StoreSettings {
   waAdminOpeningTemplate?: string;
   waAdminClosingTemplate?: string;
   customNotificationTone?: SyncedNotificationTone;
+  notificationSettings?: OrderNotificationSettings;
   rewardSettings?: RewardSettings;
   spreadsheetConfig?: SpreadsheetSyncConfig;
   announcements?: StoreAnnouncement[];

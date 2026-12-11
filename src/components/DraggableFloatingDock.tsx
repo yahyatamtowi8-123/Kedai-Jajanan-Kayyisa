@@ -324,7 +324,7 @@ export function DraggableFloatingDock({
             ? { left: `${position.x}px`, top: `${position.y}px` }
             : { left: '50%', bottom: '16px', transform: 'translateX(-50%)' }
         }
-        className={`lg:hidden fixed z-50 w-14 h-14 rounded-full text-white flex items-center justify-center touch-none select-none transition-all duration-200 ${
+        className={`lg:hidden fixed z-40 w-14 h-14 rounded-full text-white flex items-center justify-center touch-none select-none transition-all duration-200 ${
           isDragging
             ? 'opacity-100 bg-gradient-to-br from-[#FF1493] to-[#EC4899] border-2 border-white cursor-grabbing scale-105 ring-4 ring-[#FF1493]/30 shadow-2xl'
             : isOpen

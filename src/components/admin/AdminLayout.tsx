@@ -7,6 +7,7 @@ import {
   LogOut,
   Maximize2,
   Megaphone,
+  MessageSquare,
   Settings,
   ShoppingBag,
   Store,
@@ -21,6 +22,7 @@ export type AdminTabId =
   | 'dashboard'
   | 'pos'
   | 'orders'
+  | 'chat'
   | 'customers'
   | 'top-buyers'
   | 'finance'
@@ -31,6 +33,7 @@ interface AdminLayoutProps {
   activeTab: AdminTabId;
   onSelectTab: (tab: AdminTabId) => void;
   pendingOrderCount: number;
+  unreadChatCount?: number;
   customerCount: number;
   settings: StoreSettings;
   syncStatus: SyncConnectionStatus;
@@ -50,6 +53,7 @@ const NAV_ITEMS: Array<{
   { id: 'dashboard', label: 'Dashboard', shortLabel: 'Home', icon: LayoutDashboard },
   { id: 'pos', label: 'Pemesanan (POS)', shortLabel: 'Kasir', icon: ShoppingBag },
   { id: 'orders', label: 'Daftar Pesanan', shortLabel: 'Pesanan', icon: ClipboardList },
+  { id: 'chat', label: 'Chat Pelanggan', shortLabel: 'Chat', icon: MessageSquare },
   { id: 'customers', label: 'Daftar Akun Pelanggan', shortLabel: 'Pelanggan', icon: Users },
   { id: 'top-buyers', label: 'Peringkat Pemesan', shortLabel: 'Juara', icon: Award },
   { id: 'finance', label: 'Modal, Omzet & Laba', shortLabel: 'Keuangan', icon: Calculator },
@@ -61,6 +65,7 @@ export function AdminLayout({
   activeTab,
   onSelectTab,
   pendingOrderCount,
+  unreadChatCount = 0,
   customerCount,
   settings,
   syncStatus,
@@ -131,6 +136,15 @@ export function AdminLayout({
                     }`}
                   >
                     {pendingOrderCount}
+                  </span>
+                )}
+                {item.id === 'chat' && unreadChatCount > 0 && (
+                  <span
+                    className={`text-xs font-mono font-bold tabular-nums px-2 py-0.5 rounded-lg ${
+                      active ? 'bg-white/20 text-white' : 'bg-[#FF1493] text-white'
+                    }`}
+                  >
+                    {unreadChatCount}
                   </span>
                 )}
                 {item.id === 'customers' && customerCount > 0 && (
@@ -247,11 +261,11 @@ export function AdminLayout({
         menuTitle="Menu Admin Kayyisa"
         storageKey="kayyisa_float_pos_admin_v1"
         syncStatus={syncStatus}
-        badgeCount={pendingOrderCount}
+        badgeCount={pendingOrderCount + unreadChatCount}
         isOpen={floatingMenuOpen}
         onToggleOpen={() => setFloatingMenuOpen((prev) => !prev)}
         onCloseMenu={() => setFloatingMenuOpen(false)}
-        popoverHeight={370}
+        popoverHeight={390}
       >
         <div className="grid grid-cols-2 gap-2">
           {NAV_ITEMS.map((item) => {
@@ -281,6 +295,15 @@ export function AdminLayout({
                     }`}
                   >
                     {pendingOrderCount}
+                  </span>
+                )}
+                {item.id === 'chat' && unreadChatCount > 0 && (
+                  <span
+                    className={`ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold ${
+                      active ? 'bg-white/25 text-white' : 'bg-[#FF1493] text-white'
+                    }`}
+                  >
+                    {unreadChatCount}
                   </span>
                 )}
               </button>

@@ -11,6 +11,7 @@ import {
   MapPin,
   Maximize2,
   Megaphone,
+  MessageCircle,
   Minus,
   Plus,
   Search,
@@ -62,6 +63,8 @@ interface StorefrontViewProps {
   onUpdateCartQty: (cartKeyOrProductId: string, nextQty: number) => void;
   onOpenCart: () => void;
   onOpenMyOrders: () => void;
+  onOpenChat: () => void;
+  unreadChatCount?: number;
   myOrdersCount?: number;
   unconfirmedMyOrdersCount?: number;
   customerAlert?: {
@@ -109,6 +112,8 @@ export function StorefrontView({
   onUpdateCartQty,
   onOpenCart,
   onOpenMyOrders,
+  onOpenChat,
+  unreadChatCount = 0,
   myOrdersCount = 0,
   unconfirmedMyOrdersCount = 0,
   customerAlert = null,
@@ -260,6 +265,20 @@ export function StorefrontView({
               )}
               <button
                 type="button"
+                onClick={onOpenChat}
+                data-testid="mobile-chat-btn"
+                aria-label={`Chat Admin (${unreadChatCount} belum dibaca)`}
+                className="relative w-10 h-10 rounded-xl bg-white border border-pink-200 flex items-center justify-center text-pink-700 hover:bg-[#FDF2F8] transition-colors"
+              >
+                <MessageCircle className="w-4 h-4" />
+                {unreadChatCount > 0 && (
+                  <span className="absolute -top-1.5 -right-1.5 min-w-5 h-5 px-1 rounded-full bg-[#FF1493] text-white text-[10px] font-mono font-bold flex items-center justify-center tabular-nums">
+                    {unreadChatCount}
+                  </span>
+                )}
+              </button>
+              <button
+                type="button"
                 onClick={onOpenMyOrders}
                 data-testid="mobile-my-orders-btn"
                 aria-label={`Pesanan Saya (${myOrdersCount} pesanan)`}
@@ -338,6 +357,22 @@ export function StorefrontView({
                 </button>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={onOpenChat}
+              data-testid="storefront-chat-btn"
+              aria-label={`Chat Admin (${unreadChatCount} pesan baru)`}
+              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl border border-pink-200 bg-white text-xs sm:text-sm font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
+            >
+              <MessageCircle className="w-4 h-4" />
+              <span>Chat Admin</span>
+              {unreadChatCount > 0 && (
+                <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums bg-[#FF1493] text-white">
+                  {unreadChatCount}
+                </span>
+              )}
+            </button>
 
             <button
               type="button"
@@ -1032,11 +1067,11 @@ export function StorefrontView({
         menuTitle="Menu Etalase Kayyisa"
         storageKey="kayyisa_float_pos_storefront_v1"
         syncStatus={syncStatus}
-        badgeCount={totalQty}
+        badgeCount={totalQty + unreadChatCount}
         isOpen={floatingMenuOpen}
         onToggleOpen={() => setFloatingMenuOpen((prev) => !prev)}
         onCloseMenu={() => setFloatingMenuOpen(false)}
-        popoverHeight={315}
+        popoverHeight={350}
       >
         <div className="grid grid-cols-2 gap-2">
           <button
@@ -1050,6 +1085,25 @@ export function StorefrontView({
           >
             <UtensilsCrossed className="w-4 h-4 text-pink-600 shrink-0" />
             <span className="truncate">Katalog Menu</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setFloatingMenuOpen(false);
+              onOpenChat();
+            }}
+            data-testid="dock-chat-btn"
+            aria-label={`Chat Admin (${unreadChatCount} belum dibaca)`}
+            className="flex items-center gap-2 px-3 py-2.5 rounded-2xl text-xs font-semibold bg-[#FDF2F8]/80 text-pink-700 hover:bg-pink-100 transition-colors text-left"
+          >
+            <MessageCircle className="w-4 h-4 text-pink-600 shrink-0" />
+            <span className="truncate">Chat Admin</span>
+            {unreadChatCount > 0 && (
+              <span className="ml-auto px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#FF1493] text-white tabular-nums">
+                {unreadChatCount}
+              </span>
+            )}
           </button>
 
           <button

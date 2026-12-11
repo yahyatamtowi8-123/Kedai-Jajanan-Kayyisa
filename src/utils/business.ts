@@ -471,10 +471,20 @@ export function mergeStoreSettingsSafely(
   const remTone = remote.customNotificationTone;
   const mergedTone = preferLocal ? prevTone ?? remTone : remTone ?? prevTone;
 
+  const prevNotifSettings = prev.notificationSettings;
+  const remNotifSettings = remote.notificationSettings;
+  const mergedNotifSettings =
+    prevNotifSettings || remNotifSettings
+      ? preferLocal
+        ? { ...(remNotifSettings || {}), ...(prevNotifSettings || {}) }
+        : { ...(prevNotifSettings || {}), ...(remNotifSettings || {}) }
+      : undefined;
+
   return {
     ...base,
     customLogoUrl: safeLogo,
     customNotificationTone: mergedTone,
+    notificationSettings: mergedNotifSettings as StoreSettings['notificationSettings'],
     updatedAt: resolvedUpdatedAt,
     rewardSettings: mergedReward,
     announcements: mergedAnnouncements,
@@ -512,6 +522,12 @@ export function hasStoreSettingsChanged(a: StoreSettings, b: StoreSettings): boo
   if (
     JSON.stringify(a.customNotificationTone || null) !==
     JSON.stringify(b.customNotificationTone || null)
+  ) {
+    return true;
+  }
+  if (
+    JSON.stringify(a.notificationSettings || null) !==
+    JSON.stringify(b.notificationSettings || null)
   ) {
     return true;
   }

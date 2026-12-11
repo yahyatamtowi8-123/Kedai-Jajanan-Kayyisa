@@ -8,6 +8,8 @@
 5. **Klaim Reward (`/reward_claims/{claimId}`)**: Wajib menyertakan kode voucher, bulan `YYYY-MM`, peringkat, dan data pemenang yang valid.
 6. **Peringkat Publik (`/leaderboard/{entryId}`)**: Hanya menyimpan ringkasan peringkat dan judul hadiah bebas alamat/nomor HP.
 7. **Penanda Hapus (`/tombstones/{entityId}`)**: Menyimpan ID terhapus beserta timestamp agar data yang sudah dihapus tidak kembali muncul dari cache perangkat lain.
+8. **Utas Chat (`/chat_threads/{threadId}`) & Pesan (`/chat_threads/{threadId}/messages/{messageId}`)**: Setiap pesan wajib terikat ke parent thread yang ada (`exists()`), memenuhi panjang teks 1–1000 karakter, enum `senderRole in ['customer', 'admin']`, serta field `id`, `threadId`, `senderRole`, dan `createdAt` bersifat immutable saat pembaruan (edit pesan hanya memperbarui teks + marker edit).
+9. **Pengaturan Nada Notifikasi (`/settings/store`)**: Map `notificationSettings` hanya mengizinkan field `orderToneEnabled`, `customerOrderToneEnabled`, `chatToneEnabled`, `toneVolume` (0.25–1), dan `defaultToneMode in ['default_mp3', 'gojek_synth']`.
 
 ## 2. Dirty Dozen Payloads (Must Be Rejected)
 1. Shadow field injection on product create (`{ ..., isAdmin: true }`) -> rejected by `keys().hasOnly(...)`.
@@ -15,10 +17,10 @@
 3. Negative product price (`price: -5000`) -> rejected by `price >= 0`.
 4. Order with empty `items: []` -> rejected by `items.size() >= 1`.
 5. Order with invalid `status: "Free"` -> rejected by enum check.
-6. Changing immutable `createdAt` during product/order/customer update -> rejected by `incoming().createdAt == existing().createdAt`.
+6. Changing immutable `createdAt` during product/order/customer/chat_thread/message update -> rejected by `incoming().createdAt == existing().createdAt`.
 7. Oversized avatar/logo base64 (> 150000 chars) -> rejected by `.size() <= 150000`.
-8. Shadow field or missing required field on `/reward_claims` -> rejected by `isValidRewardClaim()`.
-9. Negative expense amount (`amount: -100`) -> rejected by `amount >= 0`.
-10. Invalid expense date format (`date: "2026"`) -> rejected by `date.size() == 10`.
+8. Chat message created under non-existent parent `/chat_threads/{threadId}` -> rejected by `exists(...)`.
+9. Chat message update mutating `senderRole` or `threadId` or empty `text: ""` -> rejected by immutability & size checks.
+10. Invalid `notificationSettings.defaultToneMode: "unknown"` or `toneVolume: 5` -> rejected by `isValidStoreSettings()`.
 11. Unrecognized category on product (`category: "Elektronik"`) -> rejected by enum check.
 12. Tombstone document with extra field -> rejected by `isValidTombstone()`.

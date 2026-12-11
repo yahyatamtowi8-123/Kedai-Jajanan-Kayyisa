@@ -1,8 +1,12 @@
 import {
+  DEFAULT_NOTIFICATION_TONE_NAME,
+  DEFAULT_NOTIFICATION_TONE_URL,
   getCachedCustomNotificationToneUrl,
   getCustomNotificationToneMeta,
+  normalizeOrderNotificationSettings,
   preloadCustomNotificationToneUrl,
 } from './deviceNotifications';
+import type { OrderNotificationSettings } from '../types';
 
 const VOICE_MUTE_KEY = 'kayyisa_voice_muted_v1';
 const NOTIFICATION_MUTE_KEY = 'kayyisa_notif_sound_muted_v1';
@@ -10,6 +14,7 @@ const NOTIFICATION_MUTE_KEY = 'kayyisa_notif_sound_muted_v1';
 export type KayyisaVoiceKind = 'welcome' | 'order_confirmed';
 export type KayyisaVoiceProfile = 'child_girl' | 'adult_female';
 export type CustomerOrderAlertStage = 'confirmed' | 'completed';
+export type NotificationToneSource = 'custom' | 'default_mp3' | 'default_gojek';
 
 export interface VoiceConfig {
   kind: KayyisaVoiceKind;
@@ -35,14 +40,24 @@ interface VoiceDebugSnapshot {
 interface NotificationToneDebugSnapshot {
   orderCount: number;
   latestOrderNumber?: string;
-  toneSource: 'custom' | 'default_gojek';
+  toneSource: NotificationToneSource;
+  audioUrl?: string;
   customFileName?: string;
+  volume?: number;
   playedAt: string;
 }
 
 interface CustomerToneDebugSnapshot {
   stage: CustomerOrderAlertStage;
   orderNumber?: string;
+  toneSource?: NotificationToneSource;
+  playedAt: string;
+}
+
+interface ChatToneDebugSnapshot {
+  threadId?: string;
+  toneSource: NotificationToneSource | 'chat_chime';
+  audioUrl?: string;
   playedAt: string;
 }
 
@@ -51,6 +66,7 @@ declare global {
     __kayyisaLastVoice?: VoiceDebugSnapshot;
     __kayyisaLastNotificationTone?: NotificationToneDebugSnapshot;
     __kayyisaLastCustomerTone?: CustomerToneDebugSnapshot;
+    __kayyisaLastChatTone?: ChatToneDebugSnapshot;
   }
 }
 
@@ -328,6 +344,40 @@ export function getCustomerOrderToneSteps(
 
 let activeCustomAudioEl: HTMLAudioElement | null = null;
 
+export function resolveNotificationTonePlan(params: {
+  hasCustomMeta: boolean;
+  cachedCustomUrl: string | null;
+  notificationSettings?: Partial<OrderNotificationSettings> | null;
+}): {
+  source: NotificationToneSource;
+  audioUrl?: string;
+  label: string;
+  volume: number;
+} {
+  const norm = normalizeOrderNotificationSettings(params.notificationSettings);
+  if (params.hasCustomMeta && params.cachedCustomUrl) {
+    return {
+      source: 'custom',
+      audioUrl: params.cachedCustomUrl,
+      label: 'Nada Custom Upload',
+      volume: norm.toneVolume,
+    };
+  }
+  if (norm.defaultToneMode === 'gojek_synth') {
+    return {
+      source: 'default_gojek',
+      label: 'Nada Bawaan Keras (Gojek Synth)',
+      volume: norm.toneVolume,
+    };
+  }
+  return {
+    source: 'default_mp3',
+    audioUrl: DEFAULT_NOTIFICATION_TONE_URL,
+    label: DEFAULT_NOTIFICATION_TONE_NAME,
+    volume: norm.toneVolume,
+  };
+}
+
 function playToneSequence(steps: ReadonlyArray<GojekToneStep>, masterVolume = 0.95): boolean {
   if (typeof window === 'undefined') return false;
   const AudioCtx =
@@ -349,7 +399,7 @@ function playToneSequence(steps: ReadonlyArray<GojekToneStep>, masterVolume = 0.
     compressor.release.setValueAtTime(0.12, ctx.currentTime);
 
     const masterGain = ctx.createGain();
-    masterGain.gain.setValueAtTime(masterVolume, ctx.currentTime);
+    masterGain.gain.setValueAtTime(Math.max(0.05, Math.min(1, masterVolume)), ctx.currentTime);
 
     compressor.connect(masterGain);
     masterGain.connect(ctx.destination);
@@ -384,7 +434,7 @@ function playToneSequence(steps: ReadonlyArray<GojekToneStep>, masterVolume = 0.
   }
 }
 
-export function playDefaultGojekOrderTone(): boolean {
+export function playDefaultGojekOrderTone(volume = 0.95): boolean {
   if (typeof window === 'undefined') return false;
 
   try {
@@ -393,18 +443,60 @@ export function playDefaultGojekOrderTone(): boolean {
     // Abaikan jika browser membatasi vibration API
   }
 
-  return playToneSequence(DEFAULT_GOJEK_TONE_SEQUENCE, 0.95);
+  return playToneSequence(DEFAULT_GOJEK_TONE_SEQUENCE, volume);
+}
+
+function tryPlayAudioUrl(
+  url: string,
+  volume: number,
+  onFallback?: () => void
+): boolean {
+  try {
+    if (activeCustomAudioEl) {
+      activeCustomAudioEl.pause();
+      activeCustomAudioEl.currentTime = 0;
+    }
+    const audio = new Audio(url);
+    audio.volume = Math.max(0.1, Math.min(1, volume));
+    activeCustomAudioEl = audio;
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch(() => {
+        onFallback?.();
+      });
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export function playCustomerOrderNotificationSound(
   stage: CustomerOrderAlertStage,
-  options?: { orderNumber?: string }
+  options?: {
+    orderNumber?: string;
+    notificationSettings?: Partial<OrderNotificationSettings> | null;
+    force?: boolean;
+  }
 ): boolean {
   if (typeof window === 'undefined') return false;
+  const norm = normalizeOrderNotificationSettings(options?.notificationSettings);
+  if (!options?.force && (isNotificationSoundMuted() || !norm.customerOrderToneEnabled)) {
+    return false;
+  }
+
+  const customMeta = getCustomNotificationToneMeta();
+  const cachedCustomUrl = getCachedCustomNotificationToneUrl();
+  const plan = resolveNotificationTonePlan({
+    hasCustomMeta: Boolean(customMeta),
+    cachedCustomUrl,
+    notificationSettings: norm,
+  });
 
   window.__kayyisaLastCustomerTone = {
     stage,
     orderNumber: options?.orderNumber,
+    toneSource: plan.source,
     playedAt: new Date().toISOString(),
   };
 
@@ -414,16 +506,76 @@ export function playCustomerOrderNotificationSound(
     // Abaikan jika browser membatasi vibration API
   }
 
-  return playToneSequence(CUSTOMER_STAGE_TONE_STEPS[stage], 0.85);
+  if (plan.audioUrl && tryPlayAudioUrl(plan.audioUrl, plan.volume, () => {
+    playToneSequence(CUSTOMER_STAGE_TONE_STEPS[stage], 0.85 * norm.toneVolume);
+  })) {
+    return true;
+  }
+
+  return playToneSequence(CUSTOMER_STAGE_TONE_STEPS[stage], 0.85 * norm.toneVolume);
+}
+
+export function playChatNotificationSound(options?: {
+  threadId?: string;
+  force?: boolean;
+  notificationSettings?: Partial<OrderNotificationSettings> | null;
+}): boolean {
+  if (typeof window === 'undefined') return false;
+  const norm = normalizeOrderNotificationSettings(options?.notificationSettings);
+  if (!options?.force && (isNotificationSoundMuted() || !norm.chatToneEnabled)) {
+    return false;
+  }
+
+  const customMeta = getCustomNotificationToneMeta();
+  const cachedCustomUrl = getCachedCustomNotificationToneUrl();
+  const plan = resolveNotificationTonePlan({
+    hasCustomMeta: Boolean(customMeta),
+    cachedCustomUrl,
+    notificationSettings: norm,
+  });
+
+  const fallbackChatChime = () => {
+    playToneSequence(
+      [
+        { freq: 659.25, offset: 0.0, duration: 0.12, gain: 0.24, wave: 'sine' },
+        { freq: 880.0, offset: 0.1, duration: 0.2, gain: 0.28, wave: 'triangle' },
+      ],
+      0.8 * norm.toneVolume
+    );
+  };
+
+  window.__kayyisaLastChatTone = {
+    threadId: options?.threadId,
+    toneSource: plan.audioUrl ? plan.source : 'chat_chime',
+    audioUrl: plan.audioUrl,
+    playedAt: new Date().toISOString(),
+  };
+
+  try {
+    navigator.vibrate?.([120, 50, 120]);
+  } catch {
+    // Abaikan
+  }
+
+  if (plan.audioUrl && tryPlayAudioUrl(plan.audioUrl, plan.volume, fallbackChatChime)) {
+    return true;
+  }
+
+  fallbackChatChime();
+  return true;
 }
 
 export function playOrderNotificationSound(options?: {
   force?: boolean;
   orderCount?: number;
   latestOrderNumber?: string;
+  notificationSettings?: Partial<OrderNotificationSettings> | null;
 }): boolean {
   if (typeof window === 'undefined') return false;
-  if (!options?.force && isNotificationSoundMuted()) return false;
+  const norm = normalizeOrderNotificationSettings(options?.notificationSettings);
+  if (!options?.force && (isNotificationSoundMuted() || !norm.orderToneEnabled)) {
+    return false;
+  }
 
   const customMeta = getCustomNotificationToneMeta();
   const cachedCustomUrl = getCachedCustomNotificationToneUrl();
@@ -431,38 +583,37 @@ export function playOrderNotificationSound(options?: {
   const snapshotBase = {
     orderCount: options?.orderCount ?? 1,
     latestOrderNumber: options?.latestOrderNumber,
+    volume: norm.toneVolume,
     playedAt: new Date().toISOString(),
   };
 
-  const tryPlayCustomAudio = (url: string): boolean => {
+  const triggerVibration = () => {
     try {
-      if (activeCustomAudioEl) {
-        activeCustomAudioEl.pause();
-        activeCustomAudioEl.currentTime = 0;
-      }
-      const audio = new Audio(url);
-      audio.volume = 1;
-      activeCustomAudioEl = audio;
-      try {
-        navigator.vibrate?.([220, 80, 220, 80, 360]);
-      } catch {
-        // Abaikan
-      }
-      const playPromise = audio.play();
-      if (playPromise && typeof playPromise.catch === 'function') {
-        playPromise.catch(() => {
-          playDefaultGojekOrderTone();
+      navigator.vibrate?.([220, 80, 220, 80, 360]);
+    } catch {
+      // Abaikan
+    }
+  };
+
+  const tryPlayCustomAudio = (url: string): boolean => {
+    triggerVibration();
+    const ok = tryPlayAudioUrl(url, norm.toneVolume, () => {
+      if (norm.defaultToneMode === 'gojek_synth') {
+        playDefaultGojekOrderTone(norm.toneVolume);
+      } else {
+        tryPlayAudioUrl(DEFAULT_NOTIFICATION_TONE_URL, norm.toneVolume, () => {
+          playDefaultGojekOrderTone(norm.toneVolume);
         });
       }
-      window.__kayyisaLastNotificationTone = {
-        ...snapshotBase,
-        toneSource: 'custom',
-        customFileName: customMeta?.fileName,
-      };
-      return true;
-    } catch {
-      return false;
-    }
+    });
+    if (!ok) return false;
+    window.__kayyisaLastNotificationTone = {
+      ...snapshotBase,
+      toneSource: 'custom',
+      audioUrl: url,
+      customFileName: customMeta?.fileName,
+    };
+    return true;
   };
 
   if (customMeta && cachedCustomUrl && tryPlayCustomAudio(cachedCustomUrl)) {
@@ -477,9 +628,42 @@ export function playOrderNotificationSound(options?: {
     };
     void preloadCustomNotificationToneUrl().then((loadedUrl) => {
       if (!loadedUrl || !tryPlayCustomAudio(loadedUrl)) {
-        playDefaultGojekOrderTone();
+        if (norm.defaultToneMode === 'gojek_synth') {
+          playDefaultGojekOrderTone(norm.toneVolume);
+        } else {
+          tryPlayAudioUrl(DEFAULT_NOTIFICATION_TONE_URL, norm.toneVolume, () => {
+            playDefaultGojekOrderTone(norm.toneVolume);
+          });
+        }
       }
     });
+    return true;
+  }
+
+  if (norm.defaultToneMode === 'gojek_synth') {
+    window.__kayyisaLastNotificationTone = {
+      ...snapshotBase,
+      toneSource: 'default_gojek',
+    };
+    return playDefaultGojekOrderTone(norm.toneVolume);
+  }
+
+  // Default aplikasi: gunakan musik MP3 yang diunggah user ("Pesan Masuk Kayyisa")
+  triggerVibration();
+  const playedDefaultMp3 = tryPlayAudioUrl(
+    DEFAULT_NOTIFICATION_TONE_URL,
+    norm.toneVolume,
+    () => {
+      playDefaultGojekOrderTone(norm.toneVolume);
+    }
+  );
+  if (playedDefaultMp3) {
+    window.__kayyisaLastNotificationTone = {
+      ...snapshotBase,
+      toneSource: 'default_mp3',
+      audioUrl: DEFAULT_NOTIFICATION_TONE_URL,
+      customFileName: DEFAULT_NOTIFICATION_TONE_NAME,
+    };
     return true;
   }
 
@@ -487,8 +671,7 @@ export function playOrderNotificationSound(options?: {
     ...snapshotBase,
     toneSource: 'default_gojek',
   };
-
-  return playDefaultGojekOrderTone();
+  return playDefaultGojekOrderTone(norm.toneVolume);
 }
 
 export function playKayyisaVoice(

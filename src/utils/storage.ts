@@ -10,6 +10,7 @@ import type {
 } from '../types';
 import {
   DEFAULT_ADMIN_CREDENTIALS,
+  DEFAULT_ORDER_NOTIFICATION_SETTINGS,
   DEFAULT_REWARD_SETTINGS,
   DEFAULT_SPREADSHEET_CONFIG,
   DEFAULT_STORE_SETTINGS,
@@ -96,6 +97,10 @@ export function loadSettings(): StoreSettings {
       loaded.waAdminOpeningTemplate ?? DEFAULT_STORE_SETTINGS.waAdminOpeningTemplate,
     waAdminClosingTemplate:
       loaded.waAdminClosingTemplate ?? DEFAULT_STORE_SETTINGS.waAdminClosingTemplate,
+    notificationSettings: {
+      ...DEFAULT_ORDER_NOTIFICATION_SETTINGS,
+      ...(loaded.notificationSettings || {}),
+    },
     rewardSettings: {
       ...DEFAULT_REWARD_SETTINGS,
       ...(loaded.rewardSettings || {}),

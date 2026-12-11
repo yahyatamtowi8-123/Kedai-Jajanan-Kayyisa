@@ -31,6 +31,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_APPS_SCRIPT_URL,
+  DEFAULT_ORDER_NOTIFICATION_SETTINGS,
   DEFAULT_REWARD_SETTINGS,
   DEFAULT_SPREADSHEET_CONFIG,
   DEFAULT_SPREADSHEET_URL,
@@ -40,6 +41,7 @@ import type {
   CustomerAccount,
   Expense,
   Order,
+  OrderNotificationSettings,
   Product,
   RewardClaim,
   RewardSettings,
@@ -64,10 +66,12 @@ import {
 } from '../../utils/business';
 import {
   clearCustomNotificationTone,
+  DEFAULT_NOTIFICATION_TONE_NAME,
   formatAudioFileSize,
   getCustomNotificationToneMeta,
   getDeviceNotificationPermission,
   isDeviceNotificationEnabled,
+  normalizeOrderNotificationSettings,
   requestDeviceNotificationPermission,
   saveCustomNotificationTone,
   setDeviceNotificationEnabled,
@@ -78,6 +82,8 @@ import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey }
 import { buildNetlifyEnvConfig } from '../../utils/syncStatus';
 import {
   isNotificationSoundMuted,
+  playChatNotificationSound,
+  playCustomerOrderNotificationSound,
   playOrderNotificationSound,
   setNotificationSoundMuted,
 } from '../../utils/voice';
@@ -186,11 +192,15 @@ export function SettingsTab({
     }
     return getCustomNotificationToneMeta();
   });
+  const [notifSettingsForm, setNotifSettingsForm] = useState<OrderNotificationSettings>(() =>
+    normalizeOrderNotificationSettings(settings.notificationSettings)
+  );
   const [notifBusy, setNotifBusy] = useState(false);
 
   const isStoreDirtyRef = useRef(false);
   const isRewardDirtyRef = useRef(false);
   const isSheetDirtyRef = useRef(false);
+  const isNotifDirtyRef = useRef(false);
 
   // Sinkronkan hanya bagian form yang sedang tidak diedit agar ketikan admin tidak terhapus oleh sinkronisasi latar belakang
   useEffect(() => {
@@ -208,6 +218,11 @@ export function SettingsTab({
         ...DEFAULT_SPREADSHEET_CONFIG,
         ...(settings.spreadsheetConfig || {}),
       });
+    }
+    if (!isNotifDirtyRef.current) {
+      setNotifSettingsForm(
+        normalizeOrderNotificationSettings(settings.notificationSettings)
+      );
     }
   }, [settings]);
 
@@ -254,6 +269,11 @@ export function SettingsTab({
       : settings.spreadsheetConfig || sheetForm,
     announcements: settings.announcements || [],
     customNotificationTone: settings.customNotificationTone,
+    notificationSettings: isNotifDirtyRef.current
+      ? normalizeOrderNotificationSettings(notifSettingsForm)
+      : normalizeOrderNotificationSettings(
+          settings.notificationSettings || DEFAULT_ORDER_NOTIFICATION_SETTINGS
+        ),
   });
 
   const handleConnectDeviceNotification = async () => {
@@ -298,8 +318,42 @@ export function SettingsTab({
       force: true,
       orderCount: 1,
       latestOrderNumber: 'TEST-01',
+      notificationSettings: notifSettingsForm,
     });
-    showSuccess('Memutar pratinjau nada notifikasi aktif...');
+    showSuccess('Memutar pratinjau nada notifikasi pesanan...');
+  };
+
+  const handleTestChatTone = () => {
+    playChatNotificationSound({
+      force: true,
+      threadId: 'preview-test',
+      notificationSettings: notifSettingsForm,
+    });
+    showSuccess('Memutar pratinjau nada notifikasi chat...');
+  };
+
+  const handleTestCustomerTone = () => {
+    playCustomerOrderNotificationSound('completed', {
+      force: true,
+      orderNumber: 'TEST-01',
+      notificationSettings: notifSettingsForm,
+    });
+    showSuccess('Memutar pratinjau nada notifikasi pelanggan...');
+  };
+
+  const handleSaveNotificationSettings = () => {
+    isNotifDirtyRef.current = false;
+    const normalized = normalizeOrderNotificationSettings(notifSettingsForm);
+    setNotifSettingsForm(normalized);
+    const nextSettings: StoreSettings = {
+      ...resolveStoreSlice(),
+      ...resolveOtherSlices(),
+      notificationSettings: normalized,
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
+    };
+    setStoreForm(nextSettings);
+    onSaveSettings(nextSettings);
+    showSuccess('Pengaturan nada notifikasi pesanan & chat berhasil disimpan permanen.');
   };
 
   const handleUploadCustomTone = async (e: ChangeEvent<HTMLInputElement>) => {
@@ -346,6 +400,12 @@ export function SettingsTab({
     try {
       await clearCustomNotificationTone();
       setCustomToneMeta(null);
+      isNotifDirtyRef.current = false;
+      const nextNotif = normalizeOrderNotificationSettings({
+        ...notifSettingsForm,
+        defaultToneMode: 'default_mp3',
+      });
+      setNotifSettingsForm(nextNotif);
       const resetMarker = {
         fileName: '',
         mimeType: 'audio/mpeg',
@@ -357,11 +417,14 @@ export function SettingsTab({
         ...resolveStoreSlice(),
         ...resolveOtherSlices(),
         customNotificationTone: resetMarker,
+        notificationSettings: nextNotif,
         updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
       };
       setStoreForm(nextSettings);
       onSaveSettings(nextSettings);
-      showSuccess('Nada notifikasi dikembalikan ke Nada Bawaan Keras (Gojek) di semua perangkat.');
+      showSuccess(
+        `Nada notifikasi dikembalikan ke default aplikasi (${DEFAULT_NOTIFICATION_TONE_NAME}) di semua perangkat.`
+      );
     } finally {
       setNotifBusy(false);
     }
@@ -428,10 +491,10 @@ export function SettingsTab({
       address: storeForm.address.trim().slice(0, 250),
       whatsappNumber: normalizeWhatsAppNumber(storeForm.whatsappNumber).slice(0, 20),
       customLogoUrl: storeForm.customLogoUrl.trim().slice(0, 150000),
-      waOpeningTemplate: storeForm.waOpeningTemplate.trim().slice(0, 350),
-      waClosingTemplate: storeForm.waClosingTemplate.trim().slice(0, 350),
-      waAdminOpeningTemplate: (storeForm.waAdminOpeningTemplate || '').trim().slice(0, 350),
-      waAdminClosingTemplate: (storeForm.waAdminClosingTemplate || '').trim().slice(0, 350),
+      waOpeningTemplate: storeForm.waOpeningTemplate.trim().slice(0, 300),
+      waClosingTemplate: storeForm.waClosingTemplate.trim().slice(0, 300),
+      waAdminOpeningTemplate: (storeForm.waAdminOpeningTemplate || '').trim().slice(0, 300),
+      waAdminClosingTemplate: (storeForm.waAdminClosingTemplate || '').trim().slice(0, 300),
       ...resolveOtherSlices(),
       updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
@@ -497,11 +560,8 @@ export function SettingsTab({
     const baseStore = resolveStoreSlice();
     const nextSettings: StoreSettings = {
       ...baseStore,
+      ...resolveOtherSlices(),
       rewardSettings: rewardForm,
-      spreadsheetConfig: isSheetDirtyRef.current
-        ? sheetForm
-        : settings.spreadsheetConfig || sheetForm,
-      announcements: settings.announcements || [],
       updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
@@ -520,11 +580,8 @@ export function SettingsTab({
     setRewardForm(nextReward);
     const nextSettings: StoreSettings = {
       ...baseStore,
+      ...resolveOtherSlices(),
       rewardSettings: nextReward,
-      spreadsheetConfig: isSheetDirtyRef.current
-        ? sheetForm
-        : settings.spreadsheetConfig || sheetForm,
-      announcements: settings.announcements || [],
       updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
@@ -545,11 +602,8 @@ export function SettingsTab({
     setRewardForm(nextReward);
     const nextSettings: StoreSettings = {
       ...baseStore,
+      ...resolveOtherSlices(),
       rewardSettings: nextReward,
-      spreadsheetConfig: isSheetDirtyRef.current
-        ? sheetForm
-        : settings.spreadsheetConfig || sheetForm,
-      announcements: settings.announcements || [],
       updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
@@ -584,11 +638,8 @@ export function SettingsTab({
     const baseStore = resolveStoreSlice();
     const nextSettings: StoreSettings = {
       ...baseStore,
-      rewardSettings: isRewardDirtyRef.current
-        ? rewardForm
-        : settings.rewardSettings || rewardForm,
+      ...resolveOtherSlices(),
       spreadsheetConfig: cleanedSheet,
-      announcements: settings.announcements || [],
       updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
     };
     setStoreForm(nextSettings);
@@ -607,11 +658,8 @@ export function SettingsTab({
           setSheetForm(nextSheet);
           onSaveSettings({
             ...resolveStoreSlice(),
-            rewardSettings: isRewardDirtyRef.current
-              ? rewardForm
-              : settings.rewardSettings || rewardForm,
+            ...resolveOtherSlices(),
             spreadsheetConfig: nextSheet,
-            announcements: settings.announcements || [],
             updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
           });
         }
@@ -1007,7 +1055,7 @@ export function SettingsTab({
                   <textarea
                     id="set-wa-open"
                     rows={2}
-                    maxLength={350}
+                    maxLength={300}
                     value={storeForm.waOpeningTemplate}
                     onChange={(e) => {
                       isStoreDirtyRef.current = true;
@@ -1024,7 +1072,7 @@ export function SettingsTab({
                   <textarea
                     id="set-wa-close"
                     rows={2}
-                    maxLength={350}
+                    maxLength={300}
                     value={storeForm.waClosingTemplate}
                     onChange={(e) => {
                       isStoreDirtyRef.current = true;
@@ -1058,7 +1106,7 @@ export function SettingsTab({
                     id="set-wa-admin-open"
                     data-testid="settings-wa-admin-open"
                     rows={3}
-                    maxLength={350}
+                    maxLength={300}
                     value={storeForm.waAdminOpeningTemplate || ''}
                     onChange={(e) => {
                       isStoreDirtyRef.current = true;
@@ -1077,7 +1125,7 @@ export function SettingsTab({
                     id="set-wa-admin-close"
                     data-testid="settings-wa-admin-close"
                     rows={3}
-                    maxLength={350}
+                    maxLength={300}
                     value={storeForm.waAdminClosingTemplate || ''}
                     onChange={(e) => {
                       isStoreDirtyRef.current = true;
@@ -1216,9 +1264,13 @@ export function SettingsTab({
                       ? ' · Tersinkron ke semua perangkat'
                       : ' · Tersimpan lokal'}
                   </p>
-                ) : (
+                ) : notifSettingsForm.defaultToneMode === 'gojek_synth' ? (
                   <p className="text-xs text-slate-600">
-                    Memakai <strong>Nada Bawaan Keras (Gaya Gojek)</strong> — fanfare ganda lantang otomatis saat pesanan baru masuk.
+                    Memakai <strong>Nada Bawaan Keras (Gaya Gojek Synth)</strong> — fanfare ganda lantang otomatis saat pesanan baru masuk.
+                  </p>
+                ) : (
+                  <p className="text-xs text-pink-700 font-semibold" data-testid="settings-default-tone-label">
+                    Default Aplikasi: {DEFAULT_NOTIFICATION_TONE_NAME} — musik notifikasi utama Kedai Jajanan Kayyisa.
                   </p>
                 )}
               </div>
@@ -1246,7 +1298,7 @@ export function SettingsTab({
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 hover:bg-slate-50"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Pakai Bawaan Gojek</span>
+                    <span>Reset ke Default (Pesan Masuk Kayyisa)</span>
                   </button>
                 )}
               </div>
@@ -1255,6 +1307,204 @@ export function SettingsTab({
             <p className="text-[11px] text-slate-500">
               Format yang didukung: MP3, WAV, OGG, M4A, AAC (maks. 5 MB). Nada pendek (&le; 5,5 detik) otomatis dikompresi ringan &amp; disinkronkan via cloud ke semua tablet/HP admin yang membuka aplikasi.
             </p>
+          </div>
+
+          {/* Pengaturan Nada Notifikasi Pesanan & Chat */}
+          <div
+            data-testid="settings-order-notif-card"
+            className="rounded-2xl border border-pink-200 bg-[#FDF2F8]/40 p-4 sm:p-5 space-y-4"
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs sm:text-sm font-bold text-[#231521]">
+                  Pengaturan Nada Notifikasi Pesanan &amp; Chat
+                </h3>
+                <p className="text-[11px] text-slate-600 mt-0.5">
+                  Atur aktif/nonaktif nada pesanan admin, status pesanan pelanggan, chat realtime, mode nada default, serta volume suara.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleSaveNotificationSettings}
+                data-testid="settings-save-notif-btn"
+                className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold hover:brightness-105 shrink-0"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>Simpan Pengaturan Nada</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-pink-100 bg-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notifSettingsForm.orderToneEnabled}
+                  onChange={(e) => {
+                    isNotifDirtyRef.current = true;
+                    setNotifSettingsForm((prev) => ({
+                      ...prev,
+                      orderToneEnabled: e.target.checked,
+                    }));
+                  }}
+                  data-testid="toggle-order-tone"
+                  className="mt-0.5 w-4 h-4 accent-pink-600 rounded"
+                />
+                <span className="text-xs text-slate-800 font-medium leading-snug">
+                  Nada Pesanan Baru Masuk (Admin)
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-pink-100 bg-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notifSettingsForm.customerOrderToneEnabled}
+                  onChange={(e) => {
+                    isNotifDirtyRef.current = true;
+                    setNotifSettingsForm((prev) => ({
+                      ...prev,
+                      customerOrderToneEnabled: e.target.checked,
+                    }));
+                  }}
+                  data-testid="toggle-customer-order-tone"
+                  className="mt-0.5 w-4 h-4 accent-pink-600 rounded"
+                />
+                <span className="text-xs text-slate-800 font-medium leading-snug">
+                  Nada Update Status Pesanan (Pelanggan)
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 p-3 rounded-xl border border-pink-100 bg-white cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={notifSettingsForm.chatToneEnabled}
+                  onChange={(e) => {
+                    isNotifDirtyRef.current = true;
+                    setNotifSettingsForm((prev) => ({
+                      ...prev,
+                      chatToneEnabled: e.target.checked,
+                    }));
+                  }}
+                  data-testid="toggle-chat-tone"
+                  className="mt-0.5 w-4 h-4 accent-pink-600 rounded"
+                />
+                <span className="text-xs text-slate-800 font-medium leading-snug">
+                  Nada Chat Masuk Realtime (Admin &amp; Pembeli)
+                </span>
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div className="rounded-xl border border-pink-100 bg-white p-3.5 space-y-2">
+                <p className="text-xs font-bold text-[#231521]">Mode Nada Default Aplikasi</p>
+                <div className="grid grid-cols-1 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      isNotifDirtyRef.current = true;
+                      setNotifSettingsForm((prev) => ({
+                        ...prev,
+                        defaultToneMode: 'default_mp3',
+                      }));
+                    }}
+                    data-testid="tone-mode-default-mp3"
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors text-left ${
+                      notifSettingsForm.defaultToneMode === 'default_mp3'
+                        ? 'border-pink-500 bg-[#FDF2F8] text-pink-700'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>{DEFAULT_NOTIFICATION_TONE_NAME} (Default)</span>
+                    <span className="text-[10px] font-bold">
+                      {notifSettingsForm.defaultToneMode === 'default_mp3' ? 'Aktif' : 'Pilih'}
+                    </span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      isNotifDirtyRef.current = true;
+                      setNotifSettingsForm((prev) => ({
+                        ...prev,
+                        defaultToneMode: 'gojek_synth',
+                      }));
+                    }}
+                    data-testid="tone-mode-gojek-synth"
+                    className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-semibold transition-colors text-left ${
+                      notifSettingsForm.defaultToneMode === 'gojek_synth'
+                        ? 'border-pink-500 bg-[#FDF2F8] text-pink-700'
+                        : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    <span>Nada Keras Gojek Synth</span>
+                    <span className="text-[10px] font-bold">
+                      {notifSettingsForm.defaultToneMode === 'gojek_synth' ? 'Aktif' : 'Pilih'}
+                    </span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-pink-100 bg-white p-3.5 space-y-3 flex flex-col justify-between">
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1.5">
+                    <label htmlFor="notif-volume-range" className="text-xs font-bold text-[#231521]">
+                      Volume Nada Notifikasi
+                    </label>
+                    <span className="text-xs font-mono font-bold text-pink-700">
+                      {Math.round(notifSettingsForm.toneVolume * 100)}%
+                    </span>
+                  </div>
+                  <input
+                    id="notif-volume-range"
+                    type="range"
+                    min={25}
+                    max={100}
+                    step={5}
+                    value={Math.round(notifSettingsForm.toneVolume * 100)}
+                    onChange={(e) => {
+                      isNotifDirtyRef.current = true;
+                      setNotifSettingsForm((prev) => ({
+                        ...prev,
+                        toneVolume: Math.max(0.25, Math.min(1, Number(e.target.value) / 100)),
+                      }));
+                    }}
+                    data-testid="notif-volume-slider"
+                    className="w-full accent-pink-600 cursor-pointer"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleTestNotificationTone}
+                    data-testid="settings-test-order-tone-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-[#FDF2F8] text-[11px] font-semibold text-pink-700 hover:bg-pink-100"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Tes Nada Pesanan</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleTestChatTone}
+                    data-testid="settings-test-chat-tone-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-white text-[11px] font-semibold text-pink-700 hover:bg-pink-50"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Tes Nada Chat</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleTestCustomerTone}
+                    data-testid="settings-test-customer-tone-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-white text-[11px] font-semibold text-pink-700 hover:bg-pink-50"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Tes Nada Pelanggan</span>
+                  </button>
+                </div>
+              </div>
+            </div>
           </div>
         </section>
       )}
@@ -1619,11 +1869,8 @@ export function SettingsTab({
               setSheetForm(nextSheet);
               onSaveSettings({
                 ...resolveStoreSlice(),
-                rewardSettings: isRewardDirtyRef.current
-                  ? rewardForm
-                  : settings.rewardSettings || rewardForm,
+                ...resolveOtherSlices(),
                 spreadsheetConfig: nextSheet,
-                announcements: settings.announcements || [],
                 updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
               });
             }}

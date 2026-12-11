@@ -160,7 +160,7 @@ service cloud.firestore {
       data.keys().hasOnly([
         'storeName', 'tagline', 'address', 'whatsappNumber', 'customLogoUrl',
         'waOpeningTemplate', 'waClosingTemplate', 'waAdminOpeningTemplate', 'waAdminClosingTemplate',
-        'customNotificationTone', 'rewardSettings', 'spreadsheetConfig', 'announcements', 'updatedAt'
+        'customNotificationTone', 'notificationSettings', 'rewardSettings', 'spreadsheetConfig', 'announcements', 'updatedAt'
       ]) &&
       data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 100 &&
       (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 200)) &&
@@ -180,6 +180,18 @@ service cloud.firestore {
         (!('dataUrl' in data.customNotificationTone) || (data.customNotificationTone.dataUrl is string && data.customNotificationTone.dataUrl.size() <= 450000)) &&
         (!('updatedAt' in data.customNotificationTone) || (data.customNotificationTone.updatedAt is string && data.customNotificationTone.updatedAt.size() <= 64))
       )) &&
+      (!('notificationSettings' in data) || (
+        data.notificationSettings is map &&
+        data.notificationSettings.keys().hasAll(['orderToneEnabled', 'customerOrderToneEnabled', 'chatToneEnabled', 'toneVolume', 'defaultToneMode']) &&
+        data.notificationSettings.keys().hasOnly(['orderToneEnabled', 'customerOrderToneEnabled', 'chatToneEnabled', 'toneVolume', 'defaultToneMode']) &&
+        data.notificationSettings.orderToneEnabled is bool &&
+        data.notificationSettings.customerOrderToneEnabled is bool &&
+        data.notificationSettings.chatToneEnabled is bool &&
+        data.notificationSettings.toneVolume is number &&
+        data.notificationSettings.toneVolume >= 0.25 &&
+        data.notificationSettings.toneVolume <= 1 &&
+        data.notificationSettings.defaultToneMode in ['default_mp3', 'gojek_synth']
+      )) &&
       (!('rewardSettings' in data) || data.rewardSettings is map) &&
       (!('spreadsheetConfig' in data) || data.spreadsheetConfig is map) &&
       (!('announcements' in data) || (
@@ -188,6 +200,50 @@ service cloud.firestore {
         (data.announcements.size() == 0 || data.announcements[0] is map)
       )) &&
       (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidChatThread(data) {
+      return data.keys().hasAll([
+        'id', 'participantType', 'customerName', 'lastMessageText', 'lastMessageAt',
+        'unreadForAdmin', 'unreadForCustomer', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'participantType', 'customerId', 'customerName', 'customerPhone',
+        'lastMessageText', 'lastMessageSender', 'lastMessageAt',
+        'unreadForAdmin', 'unreadForCustomer', 'createdAt', 'updatedAt'
+      ]) &&
+      isValidId(data.id) &&
+      data.participantType in ['customer', 'guest'] &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+      data.lastMessageText is string && data.lastMessageText.size() <= 160 &&
+      data.lastMessageAt is string && data.lastMessageAt.size() <= 64 &&
+      data.unreadForAdmin is number && data.unreadForAdmin >= 0 && data.unreadForAdmin <= 10000 &&
+      data.unreadForCustomer is number && data.unreadForCustomer >= 0 && data.unreadForCustomer <= 10000 &&
+      data.createdAt is string && data.createdAt.size() <= 64 &&
+      data.updatedAt is string && data.updatedAt.size() <= 64 &&
+      (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+      (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 20)) &&
+      (!('lastMessageSender' in data) || data.lastMessageSender in ['customer', 'admin']);
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().hasAll([
+        'id', 'threadId', 'senderRole', 'senderName', 'text', 'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id', 'threadId', 'senderRole', 'senderName', 'senderId',
+        'text', 'createdAt', 'updatedAt', 'isEdited', 'editedAt'
+      ]) &&
+      isValidId(data.id) &&
+      isValidId(data.threadId) &&
+      data.senderRole in ['customer', 'admin'] &&
+      data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 100 &&
+      data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+      data.createdAt is string && data.createdAt.size() <= 64 &&
+      (!('senderId' in data) || (data.senderId is string && data.senderId.size() <= 128)) &&
+      (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+      (!('isEdited' in data) || data.isEdited is bool) &&
+      (!('editedAt' in data) || (data.editedAt is string && data.editedAt.size() <= 64));
     }
 
     function isValidTombstone(data) {
@@ -266,6 +322,41 @@ service cloud.firestore {
       allow list: if request.time != null;
       allow create, update: if isValidId(claimId) && isValidRewardClaim(incoming());
       allow delete: if isValidId(claimId);
+    }
+
+    match /chat_threads/{threadId} {
+      allow get: if isValidId(threadId);
+      allow list: if request.time != null;
+      allow create: if isValidId(threadId) && isValidChatThread(incoming()) &&
+        incoming().id == threadId;
+      allow update: if isValidId(threadId) && isValidChatThread(incoming()) &&
+        incoming().id == threadId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'participantType', 'customerId', 'customerName', 'customerPhone',
+          'lastMessageText', 'lastMessageSender', 'lastMessageAt',
+          'unreadForAdmin', 'unreadForCustomer', 'updatedAt'
+        ]);
+      allow delete: if isValidId(threadId);
+
+      match /messages/{messageId} {
+        allow get: if isValidId(threadId) && isValidId(messageId);
+        allow list: if isValidId(threadId) && request.time != null;
+        allow create: if isValidId(threadId) && isValidId(messageId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().threadId == threadId &&
+          exists(/databases/$(database)/documents/chat_threads/$(threadId));
+        allow update: if isValidId(threadId) && isValidId(messageId) &&
+          isValidChatMessage(incoming()) &&
+          incoming().id == messageId &&
+          incoming().threadId == threadId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().senderRole == existing().senderRole &&
+          exists(/databases/$(database)/documents/chat_threads/$(threadId)) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['text', 'updatedAt', 'isEdited', 'editedAt']);
+        allow delete: if isValidId(threadId) && isValidId(messageId);
+      }
     }
 
     match /tombstones/{entityId} {
