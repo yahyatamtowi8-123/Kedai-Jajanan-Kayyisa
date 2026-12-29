@@ -36,6 +36,7 @@ import type {
   ChatThread,
   CheckoutFormValues,
   CustomerAccount,
+  CustomerSurvey,
   Expense,
   MonthlyWinner,
   Order,
@@ -90,6 +91,7 @@ import {
   deleteExpenseFromCloud,
   deleteOrderFromCloud,
   deleteProductFromCloud,
+  deleteSurveyFromCloud,
   editChatMessageInCloud,
   markChatThreadReadInCloud,
   pushAllLocalDataToCloud,
@@ -100,11 +102,13 @@ import {
   saveProductToCloud,
   saveRewardClaimToCloud,
   saveSettingsToCloud,
+  saveSurveyToCloud,
   sendChatMessageToCloud,
   subscribeAllChatThreads,
   subscribeAllStoreCollections,
   subscribeChatMessages,
   subscribeCustomerChatThread,
+  subscribeSurveys,
   syncLeaderboardToCloud,
 } from './utils/firebaseSync';
 import type { VoiceNoteDraft } from './utils/voiceNote';
@@ -262,9 +266,10 @@ export default function App() {
   const [selectedAdminThreadId, setSelectedAdminThreadId] = useState<string | null>(null);
   const [adminChatMessages, setAdminChatMessages] = useState<ChatMessage[]>([]);
   const [guestOrderIds, setGuestOrderIds] = useState<string[]>(() => loadGuestOrderIds());
+  const [surveys, setSurveys] = useState<CustomerSurvey[]>([]);
   const [customerAlert, setCustomerAlert] = useState<{
     id: string;
-    stage: 'confirmed' | 'completed';
+    stage: 'confirmed' | 'pickup_ready' | 'completed';
     orderNumber: string;
     message: string;
   } | null>(null);
@@ -315,6 +320,7 @@ export default function App() {
   const welcomePendingGestureRef = useRef(false);
   const knownOrderIdsRef = useRef<Set<string> | null>(null);
   const prevCustomerOrderStatusRef = useRef<Map<string, OrderStatus> | null>(null);
+  const prevCustomerPickupReadyRef = useRef<Map<string, string> | null>(null);
   const mountTimestampRef = useRef<number>(Date.now());
   const hasTriedInitialAutoFsRef = useRef<boolean>(false);
   const pendingFullscreenPromiseRef = useRef<Promise<boolean> | null>(null);
@@ -740,6 +746,59 @@ export default function App() {
 
     prevCustomerOrderStatusRef.current = nextMap;
   }, [myOrders, isAdminLoggedIn, viewMode, settings.storeName, settings.notificationSettings]);
+
+  // Deteksi konfirmasi "Siap Dijemput" untuk pesanan Ambil di Tempat & bunyikan suara perempuan studio
+  useEffect(() => {
+    if (prevCustomerPickupReadyRef.current === null) {
+      prevCustomerPickupReadyRef.current = new Map(
+        myOrders.map((o) => [o.id, o.readyForPickupAt || ''])
+      );
+      return;
+    }
+
+    const prevMap = prevCustomerPickupReadyRef.current;
+    const nextMap = new Map<string, string>();
+
+    for (const ord of myOrders) {
+      const currentStamp = ord.readyForPickupAt || '';
+      nextMap.set(ord.id, currentStamp);
+      const prevStamp = prevMap.get(ord.id) || '';
+
+      if (!currentStamp || currentStamp === prevStamp) continue;
+      if (ord.orderType !== 'Ambil di Tempat') continue;
+      if (isAdminLoggedIn && viewMode === 'admin') continue;
+
+      playCustomerOrderNotificationSound('pickup_ready', {
+        orderNumber: ord.orderNumber,
+        notificationSettings: settings.notificationSettings,
+      });
+      const msg = `Pesanan ${ord.orderNumber}: Pesanan kamu sudah bisa dijemput, nih. Kami tunggu ya.`;
+      setCustomerAlert({
+        id: `${ord.id}-pickup-${currentStamp}`,
+        stage: 'pickup_ready',
+        orderNumber: ord.orderNumber,
+        message: msg,
+      });
+      void sendDeviceOrderNotification({
+        title: `Pesanan Siap Dijemput — ${settings.storeName}`,
+        body: msg,
+        orderNumber: ord.orderNumber,
+        tag: `cust-pickup-${ord.orderNumber}-${currentStamp}`,
+      });
+    }
+
+    prevCustomerPickupReadyRef.current = nextMap;
+  }, [myOrders, isAdminLoggedIn, viewMode, settings.storeName, settings.notificationSettings]);
+
+  // Langganan hasil survei kepuasan pelanggan khusus di Panel Admin (hemat kuota Firestore)
+  useEffect(() => {
+    if (!isAdminLoggedIn) return;
+    const unsub = subscribeSurveys({
+      onSurveys: (items) => setSurveys(items),
+      onError: (err) => console.warn('Survey subscription warning:', err),
+    });
+    return () => unsub();
+  }, [isAdminLoggedIn]);
 
   // Langganan utas chat pelanggan / pembeli tamu (untuk lencana pesan baru & suara masuk)
   useEffect(() => {
@@ -1572,6 +1631,12 @@ export default function App() {
       deliveryAddress:
         form.orderType === 'Antar ke Alamat' ? form.deliveryAddress.trim() : '',
       paymentMethod: form.paymentMethod,
+      ...(form.paymentMethod === 'QRIS' && form.paymentProofUrl
+        ? {
+            paymentProofUrl: form.paymentProofUrl,
+            paymentProofUploadedAt: form.paymentProofUploadedAt || now,
+          }
+        : {}),
       notes: form.notes.trim(),
       items: toOrderItems(cart),
       totalAmount: subtotal,
@@ -1796,6 +1861,71 @@ export default function App() {
       );
     }
     triggerAutoSpreadsheetSync({ orders: nextOrders });
+  };
+
+  const handleMarkReadyForPickup = (orderId: string) => {
+    const existing = orders.find((o) => o.id === orderId);
+    if (!existing || existing.orderType !== 'Ambil di Tempat') return;
+    const now = getNextMonotonicTimestamp(existing.updatedAt);
+    const nextStatus: OrderStatus =
+      existing.status === 'Menunggu Konfirmasi' ? 'Diproses' : existing.status;
+    const stamped: Order = {
+      ...existing,
+      status: nextStatus,
+      readyForPickupAt: now,
+      updatedAt: now,
+    };
+    const nextOrders = orders.map((o) => (o.id === orderId ? stamped : o));
+    latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
+    setOrders(nextOrders);
+    saveOrders(nextOrders);
+
+    void saveOrderToCloud(stamped).catch((err) =>
+      console.warn('Cloud ready-for-pickup warning:', err)
+    );
+    triggerAutoSpreadsheetSync({ orders: nextOrders });
+  };
+
+  const handleUpdateOrderPaymentProof = (
+    orderId: string,
+    proofUrl: string,
+    uploadedAt?: string
+  ) => {
+    const existing = orders.find((o) => o.id === orderId);
+    if (!existing) return;
+    const now = getNextMonotonicTimestamp(existing.updatedAt);
+    const stamped: Order = {
+      ...existing,
+      updatedAt: now,
+    };
+    if (proofUrl) {
+      stamped.paymentProofUrl = proofUrl;
+      stamped.paymentProofUploadedAt = uploadedAt || now;
+    } else {
+      delete stamped.paymentProofUrl;
+      delete stamped.paymentProofUploadedAt;
+    }
+    const nextOrders = orders.map((o) => (o.id === orderId ? stamped : o));
+    latestDataRef.current = { ...latestDataRef.current, orders: nextOrders };
+    setOrders(nextOrders);
+    saveOrders(nextOrders);
+
+    void saveOrderToCloud(stamped).catch((err) =>
+      console.warn('Cloud payment proof update warning:', err)
+    );
+    triggerAutoSpreadsheetSync({ orders: nextOrders });
+  };
+
+  const handleSubmitSurvey = async (survey: CustomerSurvey) => {
+    await saveSurveyToCloud(survey);
+    setSurveys((prev) => [survey, ...prev.filter((s) => s.id !== survey.id)]);
+  };
+
+  const handleDeleteSurvey = (surveyId: string) => {
+    setSurveys((prev) => prev.filter((s) => s.id !== surveyId));
+    void deleteSurveyFromCloud(surveyId).catch((err) =>
+      console.warn('Cloud survey delete warning:', err)
+    );
   };
 
   const handleUpdateCustomerOrder = (orderId: string, updatedOrder: Order) => {
@@ -2283,6 +2413,7 @@ export default function App() {
           rewardClaims={rewardClaims}
           onUpdateProfile={handleUpdateCustomerProfile}
           onUpdateCustomerOrder={handleUpdateCustomerOrder}
+          onUpdatePaymentProof={handleUpdateOrderPaymentProof}
           onSelectOrderReceipt={(ord) => setLatestOnlineOrder(ord)}
           onClaimReward={(winner) => handleClaimReward(winner)}
           onOpenRewardSelection={() => setViewMode('reward-selection')}
@@ -2349,6 +2480,7 @@ export default function App() {
               orders={orders}
               settings={settings}
               onUpdateStatus={handleUpdateOrderStatus}
+              onMarkReadyForPickup={handleMarkReadyForPickup}
               onDeleteOrder={handleDeleteOrder}
             />
           )}
@@ -2405,6 +2537,8 @@ export default function App() {
               expenses={expenses}
               customers={customers}
               rewardClaims={rewardClaims}
+              surveys={surveys}
+              onDeleteSurvey={handleDeleteSurvey}
               firebaseUser={firebaseUser}
               isFirebaseAdmin={isFirebaseAdmin}
               onFirebaseSignIn={handleFirebaseSignIn}
@@ -2452,6 +2586,7 @@ export default function App() {
           rewardStatus={rewardStatus}
           rewardClaims={rewardClaims}
           onOpenRewardSelection={() => setViewMode('reward-selection')}
+          onSubmitSurvey={handleSubmitSurvey}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           showOrderGuide={showOrderGuide}
@@ -2465,6 +2600,8 @@ export default function App() {
         items={cart}
         loggedInCustomer={loggedInCustomer}
         storeWhatsappNumber={settings.whatsappNumber}
+        storeName={settings.storeName}
+        qrisImageUrl={settings.qrisImageUrl}
         onUpdateQty={handleUpdateCartQty}
         onRemoveItem={handleRemoveCartItem}
         onCheckout={handleCustomerCheckout}
@@ -2489,6 +2626,7 @@ export default function App() {
         loggedInCustomer={loggedInCustomer}
         onClose={() => setIsMyOrdersOpen(false)}
         onUpdateOrder={handleUpdateCustomerOrder}
+        onUpdatePaymentProof={handleUpdateOrderPaymentProof}
         onSelectReceipt={(ord) => setLatestOnlineOrder(ord)}
       />
 

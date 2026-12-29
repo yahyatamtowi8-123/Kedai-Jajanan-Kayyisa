@@ -25,6 +25,7 @@ interface DraggableFloatingDockProps {
   menuTitle: string;
   storageKey: string;
   syncStatus: SyncConnectionStatus;
+  showSyncStatus?: boolean;
   badgeCount?: number;
   isOpen: boolean;
   onToggleOpen: () => void;
@@ -54,6 +55,7 @@ export function DraggableFloatingDock({
   menuTitle,
   storageKey,
   syncStatus,
+  showSyncStatus = true,
   badgeCount = 0,
   isOpen,
   onToggleOpen,
@@ -71,6 +73,7 @@ export function DraggableFloatingDock({
 
   const suppressClickRef = useRef(false);
   const suppressTimerRef = useRef<number | null>(null);
+  const rafRef = useRef<number | null>(null);
 
   const syncClampedPosition = useCallback(
     (candidate?: FloatingPosition | null) => {
@@ -140,6 +143,9 @@ export function DraggableFloatingDock({
       if (suppressTimerRef.current !== null) {
         window.clearTimeout(suppressTimerRef.current);
       }
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+      }
     };
   }, []);
 
@@ -158,6 +164,25 @@ export function DraggableFloatingDock({
     const originY = positionRef.current ? positionRef.current.y : rect.top;
     const pointerId = e.pointerId;
     let moved = false;
+    let latestPos: FloatingPosition = { x: originX, y: originY };
+    const viewportWidth = window.innerWidth;
+    const viewportHeight = window.innerHeight;
+
+    try {
+      el.setPointerCapture(pointerId);
+    } catch {
+      // Abaikan jika browser tidak mendukung setPointerCapture
+    }
+
+    const applyTransform = () => {
+      rafRef.current = null;
+      const target = buttonRef.current;
+      if (!target) return;
+      target.style.left = '0px';
+      target.style.top = '0px';
+      target.style.bottom = 'auto';
+      target.style.transform = `translate3d(${latestPos.x}px, ${latestPos.y}px, 0) scale(1.06)`;
+    };
 
     const handlePointerMove = (moveEvent: PointerEvent) => {
       if (moveEvent.pointerId !== pointerId) return;
@@ -172,20 +197,27 @@ export function DraggableFloatingDock({
         moved = true;
         suppressClickRef.current = true;
         setIsDragging(true);
+        el.style.transition = 'none';
       }
 
+      moveEvent.preventDefault();
       const next = clampFloatingPosition({
         x: originX + dx,
         y: originY + dy,
         width,
         height,
-        viewportWidth: window.innerWidth,
-        viewportHeight: window.innerHeight,
+        viewportWidth,
+        viewportHeight,
         margin: 10,
       });
 
+      latestPos = next;
       positionRef.current = next;
-      setPosition(next);
+
+      // Update posisi langsung pada GPU compositor agar 100% responsif tanpa delay re-render React
+      if (rafRef.current === null) {
+        rafRef.current = window.requestAnimationFrame(applyTransform);
+      }
     };
 
     const handlePointerEnd = (endEvent: PointerEvent) => {
@@ -194,11 +226,28 @@ export function DraggableFloatingDock({
       window.removeEventListener('pointerup', handlePointerEnd);
       window.removeEventListener('pointercancel', handlePointerEnd);
 
-      if (moved) {
-        setIsDragging(false);
-        if (positionRef.current) {
-          saveFloatingPosition(storageKey, positionRef.current);
+      try {
+        if (el.hasPointerCapture(pointerId)) {
+          el.releasePointerCapture(pointerId);
         }
+      } catch {
+        // Abaikan
+      }
+
+      if (rafRef.current !== null) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = null;
+      }
+
+      if (moved) {
+        el.style.transition = '';
+        el.style.left = '0px';
+        el.style.top = '0px';
+        el.style.bottom = 'auto';
+        el.style.transform = `translate3d(${latestPos.x}px, ${latestPos.y}px, 0)`;
+        setPosition(latestPos);
+        setIsDragging(false);
+        saveFloatingPosition(storageKey, latestPos);
         if (suppressTimerRef.current !== null) {
           window.clearTimeout(suppressTimerRef.current);
         }
@@ -209,7 +258,7 @@ export function DraggableFloatingDock({
       }
     };
 
-    window.addEventListener('pointermove', handlePointerMove);
+    window.addEventListener('pointermove', handlePointerMove, { passive: false });
     window.addEventListener('pointerup', handlePointerEnd);
     window.addEventListener('pointercancel', handlePointerEnd);
   };
@@ -269,41 +318,43 @@ export function DraggableFloatingDock({
               </button>
             </div>
 
-            {/* Indikator Status Sinkronisasi Firebase & Google Spreadsheet */}
-            <div
-              data-testid="floating-sync-details"
-              className="grid grid-cols-2 gap-1.5"
-            >
+            {/* Indikator Status Sinkronisasi Firebase & Google Spreadsheet (Khusus Admin) */}
+            {showSyncStatus && (
               <div
-                title={syncStatus.firebaseDetail}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold ${getBadgeStyleClass(
-                  syncStatus.firebaseState
-                )}`}
+                data-testid="floating-sync-details"
+                className="grid grid-cols-2 gap-1.5"
               >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${getDotColorClass(
+                <div
+                  title={syncStatus.firebaseDetail}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold ${getBadgeStyleClass(
                     syncStatus.firebaseState
                   )}`}
-                />
-                <Cloud className="w-3 h-3 shrink-0" />
-                <span className="truncate">Firebase: {syncStatus.firebaseLabel}</span>
-              </div>
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${getDotColorClass(
+                      syncStatus.firebaseState
+                    )}`}
+                  />
+                  <Cloud className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Firebase: {syncStatus.firebaseLabel}</span>
+                </div>
 
-              <div
-                title={syncStatus.spreadsheetDetail}
-                className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold ${getBadgeStyleClass(
-                  syncStatus.spreadsheetState
-                )}`}
-              >
-                <span
-                  className={`w-2 h-2 rounded-full shrink-0 ${getDotColorClass(
+                <div
+                  title={syncStatus.spreadsheetDetail}
+                  className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl border text-[11px] font-semibold ${getBadgeStyleClass(
                     syncStatus.spreadsheetState
                   )}`}
-                />
-                <Database className="w-3 h-3 shrink-0" />
-                <span className="truncate">Sheet: {syncStatus.spreadsheetLabel}</span>
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${getDotColorClass(
+                      syncStatus.spreadsheetState
+                    )}`}
+                  />
+                  <Database className="w-3 h-3 shrink-0" />
+                  <span className="truncate">Sheet: {syncStatus.spreadsheetLabel}</span>
+                </div>
               </div>
-            </div>
+            )}
 
             {children}
           </div>
@@ -314,22 +365,30 @@ export function DraggableFloatingDock({
       <button
         ref={buttonRef}
         type="button"
-        aria-label={`${ariaLabel} (${syncTitle})`}
+        aria-label={showSyncStatus ? `${ariaLabel} (${syncTitle})` : ariaLabel}
         aria-expanded={isOpen}
-        title={`${ariaLabel} · Geser ke mana saja · ${syncTitle}`}
+        title={
+          showSyncStatus
+            ? `${ariaLabel} · Geser ke mana saja · ${syncTitle}`
+            : `${ariaLabel} · Geser ke mana saja`
+        }
         onPointerDown={handlePointerDown}
         onClick={handleClick}
         style={
           position
-            ? { left: `${position.x}px`, top: `${position.y}px` }
+            ? {
+                left: '0px',
+                top: '0px',
+                transform: `translate3d(${position.x}px, ${position.y}px, 0)`,
+              }
             : { left: '50%', bottom: '16px', transform: 'translateX(-50%)' }
         }
-        className={`lg:hidden fixed z-40 w-14 h-14 rounded-full text-white flex items-center justify-center touch-none select-none transition-all duration-200 ${
+        className={`lg:hidden fixed z-40 w-14 h-14 rounded-full text-white flex items-center justify-center touch-none select-none will-change-transform ${
           isDragging
-            ? 'opacity-100 bg-gradient-to-br from-[#FF1493] to-[#EC4899] border-2 border-white cursor-grabbing scale-105 ring-4 ring-[#FF1493]/30 shadow-2xl'
+            ? 'transition-none opacity-100 bg-gradient-to-br from-[#FF1493] to-[#EC4899] border-2 border-white cursor-grabbing ring-4 ring-[#FF1493]/30 shadow-2xl'
             : isOpen
-            ? 'opacity-100 bg-gradient-to-br from-[#FF1493] to-[#EC4899] border-2 border-white cursor-pointer shadow-xl shadow-pink-500/35'
-            : 'opacity-55 hover:opacity-95 bg-[#FF1493]/60 backdrop-blur-sm border border-white/75 cursor-grab shadow-lg shadow-pink-500/20'
+            ? 'transition-opacity transition-shadow duration-150 opacity-100 bg-gradient-to-br from-[#FF1493] to-[#EC4899] border-2 border-white cursor-pointer shadow-xl shadow-pink-500/35'
+            : 'transition-opacity transition-shadow duration-150 opacity-60 hover:opacity-95 bg-[#FF1493]/65 backdrop-blur-sm border border-white/75 cursor-grab shadow-lg shadow-pink-500/20'
         }`}
       >
         {isOpen ? (
@@ -345,27 +404,29 @@ export function DraggableFloatingDock({
           </span>
         )}
 
-        {/* Indikator kecil Status Sinkronisasi Firebase & Spreadsheet (Online/Offline) */}
-        <span
-          data-testid="floating-sync-indicator"
-          aria-hidden="true"
-          className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full border shadow-xs flex items-center gap-1 transition-colors ${
-            isOpen || isDragging
-              ? 'bg-white/95 border-pink-200'
-              : 'bg-white/75 border-pink-200/75'
-          }`}
-        >
+        {/* Indikator kecil Status Sinkronisasi Firebase & Spreadsheet (Khusus Admin) */}
+        {showSyncStatus && (
           <span
-            className={`w-2 h-2 rounded-full ${getDotColorClass(
-              syncStatus.firebaseState
-            )}`}
-          />
-          <span
-            className={`w-2 h-2 rounded-full ${getDotColorClass(
-              syncStatus.spreadsheetState
-            )}`}
-          />
-        </span>
+            data-testid="floating-sync-indicator"
+            aria-hidden="true"
+            className={`absolute -bottom-1 left-1/2 -translate-x-1/2 px-1.5 py-0.5 rounded-full border shadow-xs flex items-center gap-1 transition-colors ${
+              isOpen || isDragging
+                ? 'bg-white/95 border-pink-200'
+                : 'bg-white/75 border-pink-200/75'
+            }`}
+          >
+            <span
+              className={`w-2 h-2 rounded-full ${getDotColorClass(
+                syncStatus.firebaseState
+              )}`}
+            />
+            <span
+              className={`w-2 h-2 rounded-full ${getDotColorClass(
+                syncStatus.spreadsheetState
+              )}`}
+            />
+          </span>
+        )}
       </button>
     </>
   );

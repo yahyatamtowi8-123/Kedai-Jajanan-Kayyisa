@@ -16,14 +16,18 @@ import {
   KeyRound,
   LogIn,
   LogOut,
+  MessageSquareHeart,
   Music2,
   Play,
   Plus,
+  QrCode,
   RefreshCw,
   RotateCcw,
   Save,
   Smartphone,
+  Star,
   Store,
+  Trash2,
   Upload,
   Volume2,
   VolumeX,
@@ -35,10 +39,12 @@ import {
   DEFAULT_REWARD_SETTINGS,
   DEFAULT_SPREADSHEET_CONFIG,
   DEFAULT_SPREADSHEET_URL,
+  DEFAULT_SURVEY_SETTINGS,
 } from '../../data/seed';
 import type {
   AdminCredentials,
   CustomerAccount,
+  CustomerSurvey,
   Expense,
   Order,
   OrderNotificationSettings,
@@ -48,6 +54,7 @@ import type {
   SpreadsheetSyncConfig,
   StoreBackupData,
   StoreSettings,
+  SurveySettings,
 } from '../../types';
 import {
   GOOGLE_APPS_SCRIPT_CODE,
@@ -79,6 +86,11 @@ import {
   type DeviceNotificationPermissionState,
 } from '../../utils/deviceNotifications';
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber, toLocalDateKey } from '../../utils/format';
+import {
+  MAX_QRIS_IMAGE_LENGTH,
+  compressPosterImageFileToDataUrl,
+  isValidQrisImageUrl,
+} from '../../utils/image';
 import { buildNetlifyEnvConfig } from '../../utils/syncStatus';
 import {
   isNotificationSoundMuted,
@@ -90,7 +102,13 @@ import {
 import { BrandLogo } from '../BrandLogo';
 import { GoogleSheetsPanel } from './GoogleSheetsPanel';
 
-type SettingsSubTab = 'store' | 'notifications' | 'reward' | 'cloud' | 'account';
+type SettingsSubTab =
+  | 'store'
+  | 'notifications'
+  | 'reward'
+  | 'survey'
+  | 'cloud'
+  | 'account';
 
 interface SettingsTabProps {
   settings: StoreSettings;
@@ -100,6 +118,8 @@ interface SettingsTabProps {
   expenses: Expense[];
   customers: CustomerAccount[];
   rewardClaims: RewardClaim[];
+  surveys?: CustomerSurvey[];
+  onDeleteSurvey?: (surveyId: string) => void;
   firebaseUser: User | null;
   isFirebaseAdmin: boolean;
   onFirebaseSignIn: () => Promise<void>;
@@ -124,9 +144,10 @@ const SUB_TABS: Array<{
   shortLabel: string;
   icon: typeof Store;
 }> = [
-  { id: 'store', label: 'Toko & WA', shortLabel: 'Toko', icon: Store },
+  { id: 'store', label: 'Toko & QRIS', shortLabel: 'Toko', icon: Store },
   { id: 'notifications', label: 'Notifikasi & Nada', shortLabel: 'Nada', icon: BellRing },
   { id: 'reward', label: 'Reward Pelanggan', shortLabel: 'Reward', icon: Gift },
+  { id: 'survey', label: 'Survei Pelanggan', shortLabel: 'Survei', icon: MessageSquareHeart },
   { id: 'cloud', label: 'Cloud & Spreadsheet', shortLabel: 'Cloud', icon: Database },
   { id: 'account', label: 'Akun & Backup', shortLabel: 'Akun', icon: KeyRound },
 ];
@@ -139,6 +160,8 @@ export function SettingsTab({
   expenses,
   customers,
   rewardClaims,
+  surveys = [],
+  onDeleteSurvey,
   firebaseUser,
   isFirebaseAdmin,
   onFirebaseSignIn,
@@ -158,6 +181,11 @@ export function SettingsTab({
     ...DEFAULT_REWARD_SETTINGS,
     ...(settings.rewardSettings || {}),
   }));
+  const [surveyForm, setSurveyForm] = useState<SurveySettings>(() => ({
+    ...DEFAULT_SURVEY_SETTINGS,
+    ...(settings.surveySettings || {}),
+  }));
+  const [qrisUploading, setQrisUploading] = useState(false);
   const [sheetForm, setSheetForm] = useState<SpreadsheetSyncConfig>(() => ({
     ...DEFAULT_SPREADSHEET_CONFIG,
     ...(settings.spreadsheetConfig || {}),
@@ -199,6 +227,7 @@ export function SettingsTab({
 
   const isStoreDirtyRef = useRef(false);
   const isRewardDirtyRef = useRef(false);
+  const isSurveyDirtyRef = useRef(false);
   const isSheetDirtyRef = useRef(false);
   const isNotifDirtyRef = useRef(false);
 
@@ -211,6 +240,12 @@ export function SettingsTab({
       setRewardForm({
         ...DEFAULT_REWARD_SETTINGS,
         ...(settings.rewardSettings || {}),
+      });
+    }
+    if (!isSurveyDirtyRef.current) {
+      setSurveyForm({
+        ...DEFAULT_SURVEY_SETTINGS,
+        ...(settings.surveySettings || {}),
       });
     }
     if (!isSheetDirtyRef.current) {
@@ -264,6 +299,9 @@ export function SettingsTab({
     rewardSettings: isRewardDirtyRef.current
       ? rewardForm
       : settings.rewardSettings || rewardForm,
+    surveySettings: isSurveyDirtyRef.current
+      ? surveyForm
+      : settings.surveySettings || surveyForm,
     spreadsheetConfig: isSheetDirtyRef.current
       ? sheetForm
       : settings.spreadsheetConfig || sheetForm,
@@ -339,6 +377,15 @@ export function SettingsTab({
       notificationSettings: notifSettingsForm,
     });
     showSuccess('Memutar suara notifikasi: "Pesananmu sedang diproses, mohon menunggu ya"');
+  };
+
+  const handleTestCustomerPickupReadyTone = () => {
+    playCustomerOrderNotificationSound('pickup_ready', {
+      force: true,
+      orderNumber: 'TEST-01',
+      notificationSettings: notifSettingsForm,
+    });
+    showSuccess('Memutar suara notifikasi: "Pesanan kamu sudah bisa dijemput, nih. Kami tunggu ya."');
   };
 
   const handleTestCustomerTone = () => {
@@ -490,6 +537,70 @@ export function SettingsTab({
     showSuccess('Logo dikembalikan ke logo default Kedai Jajanan Kayyisa.');
   };
 
+  const handleQrisFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setQrisUploading(true);
+    try {
+      const compressed = await compressPosterImageFileToDataUrl(file, MAX_QRIS_IMAGE_LENGTH);
+      isStoreDirtyRef.current = false;
+      const next: StoreSettings = {
+        ...storeForm,
+        qrisImageUrl: compressed,
+        ...resolveOtherSlices(),
+        updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
+      };
+      setStoreForm(next);
+      onSaveSettings(next);
+      showSuccess('Kode QRIS toko berhasil diunggah dan langsung tersedia untuk pelanggan.');
+    } catch (err) {
+      setFeedback({
+        type: 'err',
+        text: err instanceof Error ? err.message : 'Gagal memproses gambar kode QRIS.',
+      });
+    } finally {
+      setQrisUploading(false);
+    }
+  };
+
+  const handleClearQris = () => {
+    isStoreDirtyRef.current = false;
+    const next: StoreSettings = {
+      ...storeForm,
+      qrisImageUrl: '',
+      ...resolveOtherSlices(),
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
+    };
+    setStoreForm(next);
+    onSaveSettings(next);
+    showSuccess('Kode QRIS toko berhasil dihapus.');
+  };
+
+  const handleSaveSurveySettings = (overrideEnabled?: boolean) => {
+    isSurveyDirtyRef.current = false;
+    const nextSurvey: SurveySettings = {
+      enabled: overrideEnabled !== undefined ? overrideEnabled : Boolean(surveyForm.enabled),
+      title: (surveyForm.title.trim() || 'Survei Kepuasan Pelanggan').slice(0, 100),
+      description: surveyForm.description.trim().slice(0, 300),
+      updatedAt: new Date().toISOString(),
+    };
+    setSurveyForm(nextSurvey);
+    const nextSettings: StoreSettings = {
+      ...storeForm,
+      ...resolveOtherSlices(),
+      surveySettings: nextSurvey,
+      updatedAt: getNextMonotonicTimestamp(settings.updatedAt),
+    };
+    setStoreForm(nextSettings);
+    onSaveSettings(nextSettings);
+    showSuccess(
+      nextSurvey.enabled
+        ? 'Survei kepuasan pelanggan diaktifkan dan kini tampil di halaman etalase.'
+        : 'Survei kepuasan pelanggan disembunyikan dari halaman etalase.'
+    );
+  };
+
   const handleSaveStoreSubmit = (e: FormEvent) => {
     e.preventDefault();
     isStoreDirtyRef.current = false;
@@ -500,6 +611,7 @@ export function SettingsTab({
       address: storeForm.address.trim().slice(0, 250),
       whatsappNumber: normalizeWhatsAppNumber(storeForm.whatsappNumber).slice(0, 20),
       customLogoUrl: storeForm.customLogoUrl.trim().slice(0, 150000),
+      qrisImageUrl: (storeForm.qrisImageUrl || '').trim().slice(0, MAX_QRIS_IMAGE_LENGTH),
       waOpeningTemplate: storeForm.waOpeningTemplate.trim().slice(0, 300),
       waClosingTemplate: storeForm.waClosingTemplate.trim().slice(0, 300),
       waAdminOpeningTemplate: (storeForm.waAdminOpeningTemplate || '').trim().slice(0, 300),
@@ -509,7 +621,7 @@ export function SettingsTab({
     };
     setStoreForm(cleaned);
     onSaveSettings(cleaned);
-    showSuccess('Identitas toko, logo, dan template WhatsApp pembeli & admin berhasil disimpan permanen.');
+    showSuccess('Identitas toko, logo, QRIS, dan template WhatsApp berhasil disimpan permanen.');
   };
 
   const handleWinnerCountChange = (count: number) => {
@@ -966,6 +1078,74 @@ export function SettingsTab({
                     setStoreForm({ ...storeForm, customLogoUrl: e.target.value });
                   }}
                   placeholder="Atau tempel URL logo gambar (https://...)"
+                  className="w-full px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Upload Kode QRIS Toko */}
+          <div
+            data-testid="settings-qris-card"
+            className="rounded-2xl border border-pink-200/80 bg-[#FDF2F8]/60 p-4 flex flex-col sm:flex-row sm:items-center gap-4"
+          >
+            <div className="w-20 h-20 rounded-2xl border border-pink-200 bg-white flex items-center justify-center overflow-hidden shrink-0">
+              {isValidQrisImageUrl(storeForm.qrisImageUrl) && storeForm.qrisImageUrl ? (
+                <img
+                  src={storeForm.qrisImageUrl}
+                  alt="Preview Kode QRIS Toko"
+                  className="w-full h-full object-contain p-1"
+                />
+              ) : (
+                <QrCode className="w-9 h-9 text-pink-300" />
+              )}
+            </div>
+            <div className="flex-1 space-y-2">
+              <div>
+                <p className="text-xs font-bold text-slate-900">
+                  Kode QRIS Pembayaran Toko
+                </p>
+                <p className="text-[11px] text-slate-500">
+                  Pelanggan yang memilih metode pembayaran QRIS dapat mengunduh kode ini saat checkout maupun di menu Pesanan Saya.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <label className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs font-semibold cursor-pointer hover:brightness-105 transition-all">
+                  <Upload className="w-3.5 h-3.5" />
+                  <span>{qrisUploading ? 'Memproses...' : storeForm.qrisImageUrl ? 'Ganti Kode QRIS' : 'Upload Kode QRIS'}</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={handleQrisFileChange}
+                    disabled={qrisUploading}
+                    data-testid="settings-qris-upload-input"
+                    className="sr-only"
+                  />
+                </label>
+                {storeForm.qrisImageUrl && (
+                  <button
+                    type="button"
+                    onClick={handleClearQris}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-rose-200 bg-white text-xs font-medium text-rose-700 hover:bg-rose-50 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Hapus QRIS</span>
+                  </button>
+                )}
+              </div>
+              <div>
+                <label htmlFor="qris-url-input" className="sr-only">
+                  Atau masukkan URL gambar kode QRIS
+                </label>
+                <input
+                  id="qris-url-input"
+                  type="text"
+                  value={storeForm.qrisImageUrl || ''}
+                  onChange={(e) => {
+                    isStoreDirtyRef.current = true;
+                    setStoreForm({ ...storeForm, qrisImageUrl: e.target.value });
+                  }}
+                  placeholder="Atau tempel URL gambar kode QRIS (https://...)"
                   className="w-full px-3 py-2 rounded-xl border border-pink-200 bg-white text-xs"
                 />
               </div>
@@ -1514,6 +1694,16 @@ export function SettingsTab({
 
                   <button
                     type="button"
+                    onClick={handleTestCustomerPickupReadyTone}
+                    data-testid="settings-test-customer-pickup-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-[11px] font-semibold text-emerald-700 hover:bg-emerald-100"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Tes Suara Jemput</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleTestCustomerTone}
                     data-testid="settings-test-customer-tone-btn"
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-white text-[11px] font-semibold text-pink-700 hover:bg-pink-50"
@@ -1527,6 +1717,163 @@ export function SettingsTab({
           </div>
         </section>
       )}
+
+      {/* SUB-MENU SURVEI: Pengaturan & Hasil Survei Kepuasan Pelanggan */}
+      {subTab === 'survey' && (() => {
+        const avgRating =
+          surveys.length > 0
+            ? surveys.reduce((sum, s) => sum + (Number(s.rating) || 0), 0) / surveys.length
+            : 0;
+        return (
+          <div className="space-y-5">
+            <section className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-5">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="font-display text-base font-bold text-[#231521] flex items-center gap-2">
+                    <MessageSquareHeart className="w-4 h-4 text-pink-600" />
+                    <span>Survei Kepuasan Pelanggan</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Aktifkan bilah survei agar tampil di halaman etalase dan kumpulkan masukan langsung dari pelanggan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={surveyForm.enabled}
+                  data-testid="settings-survey-toggle"
+                  onClick={() => handleSaveSurveySettings(!surveyForm.enabled)}
+                  className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl border text-xs font-bold transition-all shrink-0 ${
+                    surveyForm.enabled
+                      ? 'bg-emerald-50 border-emerald-300 text-emerald-800'
+                      : 'bg-slate-50 border-slate-200 text-slate-600'
+                  }`}
+                >
+                  <span
+                    className={`w-2.5 h-2.5 rounded-full ${
+                      surveyForm.enabled ? 'bg-emerald-500' : 'bg-slate-400'
+                    }`}
+                  />
+                  <span>{surveyForm.enabled ? 'Aktif di Etalase' : 'Nonaktif'}</span>
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label htmlFor="survey-title-input" className="block text-xs font-medium text-slate-700 mb-1">
+                    Judul Survei
+                  </label>
+                  <input
+                    id="survey-title-input"
+                    type="text"
+                    maxLength={100}
+                    value={surveyForm.title}
+                    onChange={(e) => {
+                      isSurveyDirtyRef.current = true;
+                      setSurveyForm({ ...surveyForm, title: e.target.value });
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-pink-200 text-sm"
+                  />
+                </div>
+                <div className="flex items-end">
+                  <button
+                    type="button"
+                    onClick={() => handleSaveSurveySettings()}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-sm font-semibold hover:brightness-105"
+                  >
+                    <Save className="w-4 h-4" />
+                    <span>Simpan Pengaturan Survei</span>
+                  </button>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="survey-desc-input" className="block text-xs font-medium text-slate-700 mb-1">
+                  Deskripsi Singkat
+                </label>
+                <textarea
+                  id="survey-desc-input"
+                  rows={2}
+                  maxLength={300}
+                  value={surveyForm.description}
+                  onChange={(e) => {
+                    isSurveyDirtyRef.current = true;
+                    setSurveyForm({ ...surveyForm, description: e.target.value });
+                  }}
+                  className="w-full px-3.5 py-2 rounded-xl border border-pink-200 text-sm"
+                />
+              </div>
+            </section>
+
+            <section className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-sm sm:text-base font-bold text-[#231521]">
+                    Hasil Tanggapan Pelanggan
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    {surveys.length} tanggapan masuk tersinkronisasi realtime.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2">
+                  <Star className="w-4 h-4 text-amber-500 fill-amber-400" />
+                  <span className="font-mono text-sm font-extrabold text-amber-900 tabular-nums">
+                    {surveys.length > 0 ? avgRating.toFixed(1) : '-'} / 5
+                  </span>
+                </div>
+              </div>
+
+              {surveys.length === 0 ? (
+                <p className="text-xs text-slate-500 py-8 text-center rounded-2xl border border-dashed border-pink-200 bg-[#FDF2F8]/40">
+                  Belum ada tanggapan survei dari pelanggan.
+                </p>
+              ) : (
+                <ul className="divide-y divide-pink-100">
+                  {surveys.map((sv) => (
+                    <li key={sv.id} className="py-3.5 flex items-start justify-between gap-3">
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="text-sm font-bold text-[#231521]">
+                            {sv.customerName}
+                          </span>
+                          <span className="inline-flex items-center gap-0.5 text-amber-500">
+                            {Array.from({ length: 5 }).map((_, i) => (
+                              <Star
+                                key={i}
+                                className={`w-3.5 h-3.5 ${
+                                  i < sv.rating ? 'fill-amber-400' : 'text-slate-200'
+                                }`}
+                              />
+                            ))}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {formatDateTime(sv.createdAt)}
+                          </span>
+                        </div>
+                        {sv.comment ? (
+                          <p className="text-xs text-slate-700 leading-relaxed">{sv.comment}</p>
+                        ) : (
+                          <p className="text-[11px] italic text-slate-400">Tanpa komentar tambahan</p>
+                        )}
+                      </div>
+                      {onDeleteSurvey && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteSurvey(sv.id)}
+                          aria-label={`Hapus survei dari ${sv.customerName}`}
+                          className="w-8 h-8 rounded-xl border border-slate-200 text-slate-400 hover:text-rose-600 hover:bg-rose-50 flex items-center justify-center shrink-0"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          </div>
+        );
+      })()}
 
       {/* SUB-MENU 2: Pengaturan Reward Pelanggan */}
       {subTab === 'reward' && (

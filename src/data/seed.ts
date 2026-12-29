@@ -8,7 +8,15 @@ import type {
   RewardSettings,
   SpreadsheetSyncConfig,
   StoreSettings,
+  SurveySettings,
 } from '../types';
+
+export const DEFAULT_SURVEY_SETTINGS: SurveySettings = {
+  enabled: false,
+  title: 'Survei Kepuasan Pelanggan',
+  description:
+    'Bantu kami menjadi lebih baik dengan membagikan penilaian dan masukan pengalaman belanjamu di Kedai Jajanan Kayyisa.',
+};
 
 export const DEFAULT_REWARD_SETTINGS: RewardSettings = {
   enabled: true,
@@ -57,6 +65,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
   address: '',
   whatsappNumber: '',
   customLogoUrl: '',
+  qrisImageUrl: '',
   waOpeningTemplate: 'Halo *Kedai Jajanan Kayyisa*! Saya ingin pesan jajanan berikut:',
   waClosingTemplate: 'Terima kasih banyak! Mohon konfirmasi total dan estimasi siapnya ya.',
   waAdminOpeningTemplate:
@@ -65,6 +74,7 @@ export const DEFAULT_STORE_SETTINGS: StoreSettings = {
     'Terima kasih sudah berbelanja di *Kedai Jajanan Kayyisa*! Kabari kami jika ada catatan tambahan ya.',
   notificationSettings: DEFAULT_ORDER_NOTIFICATION_SETTINGS,
   rewardSettings: DEFAULT_REWARD_SETTINGS,
+  surveySettings: DEFAULT_SURVEY_SETTINGS,
   spreadsheetConfig: DEFAULT_SPREADSHEET_CONFIG,
   announcements: [],
 };

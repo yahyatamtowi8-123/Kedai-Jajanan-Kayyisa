@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { ClipboardList, FileText, ShoppingBag, X } from 'lucide-react';
+import { BellRing, ClipboardList, FileText, ShoppingBag, X } from 'lucide-react';
 import type {
   CustomerAccount,
   Order,
@@ -9,6 +9,7 @@ import type {
 } from '../types';
 import { formatDateTime, formatRupiah } from '../utils/format';
 import { OrderEditBar } from './OrderEditBar';
+import { QrisPaymentSection } from './QrisPaymentSection';
 
 interface CustomerOrdersModalProps {
   isOpen: boolean;
@@ -18,6 +19,7 @@ interface CustomerOrdersModalProps {
   loggedInCustomer: CustomerAccount | null;
   onClose: () => void;
   onUpdateOrder: (orderId: string, updatedOrder: Order) => void;
+  onUpdatePaymentProof?: (orderId: string, proofUrl: string, uploadedAt?: string) => void;
   onSelectReceipt: (order: Order) => void;
 }
 
@@ -38,6 +40,7 @@ export function CustomerOrdersModal({
   loggedInCustomer,
   onClose,
   onUpdateOrder,
+  onUpdatePaymentProof,
   onSelectReceipt,
 }: CustomerOrdersModalProps) {
   const [filter, setFilter] = useState<OrderFilter>('Semua');
@@ -155,6 +158,15 @@ export function CustomerOrdersModal({
                       >
                         {ord.status}
                       </span>
+                      {ord.orderType === 'Ambil di Tempat' && ord.readyForPickupAt && (
+                        <span
+                          data-testid={`pickup-ready-badge-${ord.id}`}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-[11px] font-bold"
+                        >
+                          <BellRing className="w-3 h-3" />
+                          <span>Siap Dijemput</span>
+                        </span>
+                      )}
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       {formatDateTime(ord.createdAt)} · {ord.orderType} · {ord.paymentMethod}
@@ -201,6 +213,24 @@ export function CustomerOrdersModal({
                   <p className="text-[11px] text-slate-600">
                     <strong>Catatan:</strong> {ord.notes}
                   </p>
+                )}
+
+                {ord.paymentMethod === 'QRIS' && (
+                  <QrisPaymentSection
+                    qrisImageUrl={settings.qrisImageUrl}
+                    paymentProofUrl={ord.paymentProofUrl}
+                    paymentProofUploadedAt={ord.paymentProofUploadedAt}
+                    storeName={settings.storeName}
+                    orderNumber={ord.orderNumber}
+                    allowUploadProof={Boolean(onUpdatePaymentProof) && ord.status !== 'Dibatalkan'}
+                    compact
+                    onChangeProof={
+                      onUpdatePaymentProof
+                        ? (nextUrl, uploadedAt) =>
+                            onUpdatePaymentProof(ord.id, nextUrl, uploadedAt)
+                        : undefined
+                    }
+                  />
                 )}
 
                 <OrderEditBar

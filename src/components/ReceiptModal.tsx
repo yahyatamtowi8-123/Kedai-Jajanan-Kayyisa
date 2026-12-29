@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, Copy, FileDown, MessageCircle, X } from 'lucide-react';
+import { BellRing, Check, Copy, FileDown, MessageCircle, X } from 'lucide-react';
 import type { Order, StoreSettings } from '../types';
 import { formatDateTime, formatRupiah, normalizeWhatsAppNumber } from '../utils/format';
 import {
@@ -9,6 +9,7 @@ import {
 } from '../utils/business';
 import { downloadOrderReceiptPdf } from '../utils/pdfReceipt';
 import { BrandLogo } from './BrandLogo';
+import { QrisPaymentSection } from './QrisPaymentSection';
 
 interface ReceiptModalProps {
   order: Order | null;
@@ -153,6 +154,24 @@ export function ReceiptModal({
               </span>
             </div>
           </div>
+
+          {order.orderType === 'Ambil di Tempat' && order.readyForPickupAt && (
+            <div className="rounded-xl border border-emerald-200 bg-emerald-50 px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold text-emerald-800">
+              <BellRing className="w-4 h-4 shrink-0" />
+              <span>Pesanan ini sudah dikonfirmasi Siap Dijemput di kedai.</span>
+            </div>
+          )}
+
+          {order.paymentMethod === 'QRIS' && (settings.qrisImageUrl || order.paymentProofUrl) && (
+            <QrisPaymentSection
+              qrisImageUrl={targetPhone === 'store' ? settings.qrisImageUrl : undefined}
+              paymentProofUrl={order.paymentProofUrl}
+              paymentProofUploadedAt={order.paymentProofUploadedAt}
+              storeName={settings.storeName}
+              orderNumber={order.orderNumber}
+              compact
+            />
+          )}
 
           {!normalizedDestination && (
             <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded-xl px-3 py-2">

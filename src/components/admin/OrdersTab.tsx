@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react';
 import {
+  BellRing,
   Calendar,
   FileDown,
   FileText,
@@ -17,12 +18,14 @@ import {
   toLocalDateKey,
 } from '../../utils/format';
 import { downloadOrdersReportPdf } from '../../utils/pdfReceipt';
+import { QrisPaymentSection } from '../QrisPaymentSection';
 import { ReceiptModal } from '../ReceiptModal';
 
 interface OrdersTabProps {
   orders: Order[];
   settings: StoreSettings;
   onUpdateStatus: (orderId: string, nextStatus: OrderStatus) => void;
+  onMarkReadyForPickup?: (orderId: string) => void;
   onDeleteOrder: (orderId: string) => void;
 }
 
@@ -47,6 +50,7 @@ export function OrdersTab({
   orders,
   settings,
   onUpdateStatus,
+  onMarkReadyForPickup,
   onDeleteOrder,
 }: OrdersTabProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('Semua');
@@ -285,6 +289,27 @@ export function OrdersTab({
                       Catatan: <span className="text-slate-700">{order.notes}</span>
                     </p>
                   )}
+
+                  {order.orderType === 'Ambil di Tempat' && order.readyForPickupAt && (
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border border-emerald-200 bg-emerald-50 text-[11px] font-semibold text-emerald-800">
+                      <BellRing className="w-3.5 h-3.5" />
+                      <span>
+                        Siap Dijemput · {formatDateTime(order.readyForPickupAt)}
+                      </span>
+                    </div>
+                  )}
+
+                  {order.paymentMethod === 'QRIS' && order.paymentProofUrl && (
+                    <div className="pt-1 max-w-md">
+                      <QrisPaymentSection
+                        paymentProofUrl={order.paymentProofUrl}
+                        paymentProofUploadedAt={order.paymentProofUploadedAt}
+                        storeName={settings.storeName}
+                        orderNumber={order.orderNumber}
+                        compact
+                      />
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center justify-between lg:justify-end gap-3 pt-3 lg:pt-0 border-t lg:border-t-0 border-pink-50 shrink-0">
@@ -294,6 +319,24 @@ export function OrdersTab({
                       {formatRupiah(order.totalAmount)}
                     </p>
                   </div>
+
+                  {order.orderType === 'Ambil di Tempat' &&
+                    order.status !== 'Dibatalkan' &&
+                    onMarkReadyForPickup && (
+                      <button
+                        type="button"
+                        onClick={() => onMarkReadyForPickup(order.id)}
+                        data-testid={`ready-pickup-btn-${order.id}`}
+                        className={`inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border text-xs font-semibold transition-all whitespace-nowrap ${
+                          order.readyForPickupAt
+                            ? 'border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100'
+                            : 'border-emerald-600 bg-emerald-600 text-white hover:bg-emerald-700 shadow-xs'
+                        }`}
+                      >
+                        <BellRing className="w-3.5 h-3.5" />
+                        <span>{order.readyForPickupAt ? 'Panggil Lagi' : 'Siap Dijemput'}</span>
+                      </button>
+                    )}
 
                   <div>
                     <label htmlFor={`status-${order.id}`} className="sr-only">

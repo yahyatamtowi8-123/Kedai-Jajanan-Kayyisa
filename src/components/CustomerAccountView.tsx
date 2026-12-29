@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   AtSign,
   Award,
+  BellRing,
   BookOpen,
   Camera,
   CheckCircle2,
@@ -40,6 +41,7 @@ import { compressImageFileToDataUrl } from '../utils/image';
 import { BrandLogo } from './BrandLogo';
 import { OrderEditBar } from './OrderEditBar';
 import { OrderTutorialContent } from './OrderTutorialContent';
+import { QrisPaymentSection } from './QrisPaymentSection';
 
 interface CustomerAccountViewProps {
   customer: CustomerAccount;
@@ -51,6 +53,7 @@ interface CustomerAccountViewProps {
   rewardClaims: RewardClaim[];
   onUpdateProfile: (updated: CustomerAccount) => void;
   onUpdateCustomerOrder: (orderId: string, updatedOrder: Order) => void;
+  onUpdatePaymentProof?: (orderId: string, proofUrl: string, uploadedAt?: string) => void;
   onSelectOrderReceipt?: (order: Order) => void;
   onClaimReward: (winner: MonthlyWinner) => void;
   onOpenRewardSelection: () => void;
@@ -70,6 +73,7 @@ export function CustomerAccountView({
   rewardClaims,
   onUpdateProfile,
   onUpdateCustomerOrder,
+  onUpdatePaymentProof,
   onSelectOrderReceipt,
   onClaimReward,
   onOpenRewardSelection,
@@ -630,14 +634,22 @@ export function CustomerAccountView({
                     <li key={ord.id} className="py-3 space-y-2">
                       <div className="flex items-center justify-between gap-3">
                         <div className="min-w-0">
-                          <p className="font-mono text-xs font-bold text-pink-700">
-                            {ord.orderNumber}
-                          </p>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <p className="font-mono text-xs font-bold text-pink-700">
+                              {ord.orderNumber}
+                            </p>
+                            {ord.orderType === 'Ambil di Tempat' && ord.readyForPickupAt && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-800 text-[10px] font-bold">
+                                <BellRing className="w-3 h-3" />
+                                <span>Siap Dijemput</span>
+                              </span>
+                            )}
+                          </div>
                           <p className="text-xs text-slate-600 truncate">
                             {ord.items.map((i) => `${i.quantity}x ${i.name}`).join(', ')}
                           </p>
                           <p className="text-[11px] text-slate-400">
-                            {formatDateTime(ord.createdAt)} · {ord.orderType}
+                            {formatDateTime(ord.createdAt)} · {ord.orderType} · {ord.paymentMethod}
                           </p>
                         </div>
                         <div className="text-right shrink-0">
@@ -657,6 +669,23 @@ export function CustomerAccountView({
                           )}
                         </div>
                       </div>
+                      {ord.paymentMethod === 'QRIS' && (
+                        <QrisPaymentSection
+                          qrisImageUrl={settings.qrisImageUrl}
+                          paymentProofUrl={ord.paymentProofUrl}
+                          paymentProofUploadedAt={ord.paymentProofUploadedAt}
+                          storeName={settings.storeName}
+                          orderNumber={ord.orderNumber}
+                          allowUploadProof={Boolean(onUpdatePaymentProof) && ord.status !== 'Dibatalkan'}
+                          compact
+                          onChangeProof={
+                            onUpdatePaymentProof
+                              ? (nextUrl, uploadedAt) =>
+                                  onUpdatePaymentProof(ord.id, nextUrl, uploadedAt)
+                              : undefined
+                          }
+                        />
+                      )}
                       <OrderEditBar
                         order={ord}
                         products={products}

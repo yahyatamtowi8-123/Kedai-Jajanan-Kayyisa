@@ -73,11 +73,14 @@ export interface Order {
   orderType: OrderType;
   deliveryAddress: string;
   paymentMethod: PaymentMethod;
+  paymentProofUrl?: string;
+  paymentProofUploadedAt?: string;
   notes: string;
   items: OrderItem[];
   totalAmount: number;
   totalCost: number;
   status: OrderStatus;
+  readyForPickupAt?: string;
   source: OrderSource;
   createdAt: string;
   updatedAt?: string;
@@ -226,12 +229,30 @@ export interface ChatMessage {
   editedAt?: string;
 }
 
+export interface SurveySettings {
+  enabled: boolean;
+  title: string;
+  description: string;
+  updatedAt?: string;
+}
+
+export interface CustomerSurvey {
+  id: string;
+  customerId?: string;
+  customerName: string;
+  customerPhone?: string;
+  rating: number; // 1 - 5
+  comment: string;
+  createdAt: string;
+}
+
 export interface StoreSettings {
   storeName: string;
   tagline: string;
   address: string;
   whatsappNumber: string; // Format 628...
   customLogoUrl: string; // base64 data URL atau URL eksternal, kosong = logo default
+  qrisImageUrl?: string; // base64 data URL atau URL eksternal kode QRIS toko
   waOpeningTemplate: string;
   waClosingTemplate: string;
   waAdminOpeningTemplate?: string;
@@ -239,6 +260,7 @@ export interface StoreSettings {
   customNotificationTone?: SyncedNotificationTone;
   notificationSettings?: OrderNotificationSettings;
   rewardSettings?: RewardSettings;
+  surveySettings?: SurveySettings;
   spreadsheetConfig?: SpreadsheetSyncConfig;
   announcements?: StoreAnnouncement[];
   updatedAt?: string;
@@ -267,5 +289,7 @@ export interface CheckoutFormValues {
   orderType: OrderType;
   deliveryAddress: string;
   paymentMethod: PaymentMethod;
+  paymentProofUrl?: string;
+  paymentProofUploadedAt?: string;
   notes: string;
 }

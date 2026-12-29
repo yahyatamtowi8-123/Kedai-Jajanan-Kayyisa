@@ -35,11 +35,14 @@
         "orderType": { "type": "string", "enum": ["Ambil di Tempat", "Antar ke Alamat"] },
         "deliveryAddress": { "type": "string", "maxLength": 300 },
         "paymentMethod": { "type": "string", "enum": ["Tunai", "Transfer", "QRIS"] },
+        "paymentProofUrl": { "type": "string", "maxLength": 150000 },
+        "paymentProofUploadedAt": { "type": "string", "maxLength": 64 },
         "notes": { "type": "string", "maxLength": 300 },
         "items": { "type": "array" },
         "totalAmount": { "type": "number" },
         "totalCost": { "type": "number" },
         "status": { "type": "string", "enum": ["Menunggu Konfirmasi", "Diproses", "Selesai", "Dibatalkan"] },
+        "readyForPickupAt": { "type": "string", "maxLength": 64 },
         "source": { "type": "string", "enum": ["Online", "Kasir"] },
         "createdAt": { "type": "string", "maxLength": 64 },
         "updatedAt": { "type": "string", "maxLength": 64 }
@@ -123,6 +126,7 @@
         "address": { "type": "string", "maxLength": 250 },
         "whatsappNumber": { "type": "string", "maxLength": 20 },
         "customLogoUrl": { "type": "string", "maxLength": 150000 },
+        "qrisImageUrl": { "type": "string", "maxLength": 150000 },
         "waOpeningTemplate": { "type": "string", "maxLength": 300 },
         "waClosingTemplate": { "type": "string", "maxLength": 300 },
         "waAdminOpeningTemplate": { "type": "string", "maxLength": 350 },
@@ -130,6 +134,7 @@
         "customNotificationTone": { "type": "object" },
         "notificationSettings": { "type": "object" },
         "rewardSettings": { "type": "object" },
+        "surveySettings": { "type": "object" },
         "spreadsheetConfig": { "type": "object" },
         "announcements": { "type": "array" },
         "updatedAt": { "type": "string", "maxLength": 64 }
@@ -197,6 +202,21 @@
         "updated_by": { "type": "string", "minLength": 2, "maxLength": 128 }
       },
       "required": ["last_updated", "updated_by"]
+    },
+    "CustomerSurvey": {
+      "title": "CustomerSurvey",
+      "description": "Tanggapan survei kepuasan pelanggan yang dikirim dari halaman etalase",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 2, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "customerId": { "type": "string", "maxLength": 128 },
+        "customerName": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "customerPhone": { "type": "string", "maxLength": 20 },
+        "rating": { "type": "number", "minimum": 1, "maximum": 5 },
+        "comment": { "type": "string", "maxLength": 600 },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "customerName", "rating", "comment", "createdAt"]
     }
   },
   "firestore": {
@@ -243,6 +263,10 @@
     "/sync_signals/{signalId}": {
       "schema": { "$ref": "#/entities/SyncSignal" },
       "description": "Sinyal timestamp pembaruan global (sync_signals/global) untuk sinkronisasi lintas perangkat"
+    },
+    "/surveys/{surveyId}": {
+      "schema": { "$ref": "#/entities/CustomerSurvey" },
+      "description": "Daftar tanggapan survei kepuasan pelanggan"
     }
   }
 }

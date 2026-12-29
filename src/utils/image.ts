@@ -41,14 +41,32 @@ export function isSupportedPosterImageFile(file: { type?: string; size?: number 
   return { ok: true };
 }
 
+export const MAX_QRIS_IMAGE_LENGTH = 150000;
+export const MAX_PAYMENT_PROOF_LENGTH = 150000;
+
+export function isValidQrisImageUrl(url: string | undefined | null): boolean {
+  const clean = String(url || '').trim();
+  if (!clean) return false;
+  if (clean.length > MAX_QRIS_IMAGE_LENGTH) return false;
+  return SAFE_IMAGE_DATA_URL_RE.test(clean) || SAFE_HTTP_URL_RE.test(clean);
+}
+
+export function isValidPaymentProofUrl(url: string | undefined | null): boolean {
+  const clean = String(url || '').trim();
+  if (!clean) return false;
+  if (clean.length > MAX_PAYMENT_PROOF_LENGTH) return false;
+  return SAFE_IMAGE_DATA_URL_RE.test(clean) || SAFE_HTTP_URL_RE.test(clean);
+}
+
 export function computeRemainingAnnouncementPosterBudget(
   settings: Pick<
     StoreSettings,
-    'customLogoUrl' | 'customNotificationTone' | 'announcements'
+    'customLogoUrl' | 'qrisImageUrl' | 'customNotificationTone' | 'announcements'
   >,
   editingAnnouncementId?: string | null
 ): number {
   const logoLen = String(settings.customLogoUrl || '').length;
+  const qrisLen = String(settings.qrisImageUrl || '').length;
   const toneLen = String(settings.customNotificationTone?.dataUrl || '').length;
   const otherAnnouncementsLen = (Array.isArray(settings.announcements)
     ? settings.announcements
@@ -59,7 +77,12 @@ export function computeRemainingAnnouncementPosterBudget(
 
   const baseOverhead = 25000;
   const remaining =
-    MAX_TOTAL_SETTINGS_BYTES_SAFE - logoLen - toneLen - otherAnnouncementsLen - baseOverhead;
+    MAX_TOTAL_SETTINGS_BYTES_SAFE -
+    logoLen -
+    qrisLen -
+    toneLen -
+    otherAnnouncementsLen -
+    baseOverhead;
 
   return Math.max(0, Math.min(MAX_ANNOUNCEMENT_POSTER_LENGTH, remaining));
 }
@@ -67,7 +90,7 @@ export function computeRemainingAnnouncementPosterBudget(
 export function getAnnouncementPosterTargetMaxLength(
   settings: Pick<
     StoreSettings,
-    'customLogoUrl' | 'customNotificationTone' | 'announcements'
+    'customLogoUrl' | 'qrisImageUrl' | 'customNotificationTone' | 'announcements'
   >,
   editingAnnouncementId?: string | null
 ): number {
@@ -218,4 +241,70 @@ export function sanitizeAnnouncementsForSync(
     delete rest.imageUrl;
     return rest;
   });
+}
+
+export function dataUrlToBlob(dataUrl: string): Blob | null {
+  try {
+    const [meta, base64] = dataUrl.split(',');
+    if (!meta || !base64) return null;
+    const mimeMatch = /^data:([^;]+);base64$/i.exec(meta);
+    const mime = mimeMatch?.[1] || 'image/jpeg';
+    const binary = atob(base64);
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i);
+    }
+    return new Blob([bytes], { type: mime });
+  } catch {
+    return null;
+  }
+}
+
+export async function downloadDataOrRemoteImage(
+  imageUrl: string,
+  filename = 'QRIS-Kedai-Jajanan-Kayyisa.jpg'
+): Promise<boolean> {
+  const clean = String(imageUrl || '').trim();
+  if (!clean) return false;
+
+  try {
+    let href = clean;
+    let objectUrl: string | null = null;
+
+    if (clean.startsWith('data:image/')) {
+      const blob = dataUrlToBlob(clean);
+      if (blob) {
+        objectUrl = URL.createObjectURL(blob);
+        href = objectUrl;
+      }
+    } else if (/^https?:\/\//i.test(clean)) {
+      try {
+        const res = await fetch(clean);
+        if (res.ok) {
+          const blob = await res.blob();
+          objectUrl = URL.createObjectURL(blob);
+          href = objectUrl;
+        }
+      } catch {
+        // fallback ke tautan langsung bila CORS dibatasi
+      }
+    } else {
+      return false;
+    }
+
+    const link = document.createElement('a');
+    link.href = href;
+    link.download = filename;
+    link.rel = 'noopener noreferrer';
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+
+    if (objectUrl) {
+      window.setTimeout(() => URL.revokeObjectURL(objectUrl!), 1500);
+    }
+    return true;
+  } catch {
+    return false;
+  }
 }

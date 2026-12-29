@@ -11,11 +11,17 @@ import type { OrderNotificationSettings } from '../types';
 const VOICE_MUTE_KEY = 'kayyisa_voice_muted_v1';
 const NOTIFICATION_MUTE_KEY = 'kayyisa_notif_sound_muted_v1';
 
-export type KayyisaVoiceKind = 'welcome' | 'order_confirmed' | 'order_processing';
+export type KayyisaVoiceKind =
+  | 'welcome'
+  | 'order_confirmed'
+  | 'order_processing'
+  | 'ready_for_pickup';
 export type KayyisaVoiceProfile = 'child_girl' | 'adult_female';
-export type CustomerOrderAlertStage = 'confirmed' | 'completed';
+export type CustomerOrderAlertStage = 'confirmed' | 'pickup_ready' | 'completed';
 export type NotificationToneSource = 'custom' | 'default_mp3' | 'default_gojek';
 export const ORDER_PROCESSING_VOICE_TEXT = 'Pesananmu sedang diproses, mohon menunggu ya';
+export const ORDER_READY_FOR_PICKUP_VOICE_TEXT =
+  'Pesanan kamu sudah bisa dijemput, nih. Kami tunggu ya.';
 
 export interface VoiceConfig {
   kind: KayyisaVoiceKind;
@@ -32,6 +38,7 @@ export const VOICE_AUDIO_URLS: Record<KayyisaVoiceKind, string> = {
   welcome: '/assets/audio/kayyisa-welcome.mp3',
   order_confirmed: '/assets/audio/kayyisa-order-confirmed.mp3',
   order_processing: '/assets/audio/kayyisa-order-processing.mp3',
+  ready_for_pickup: '/assets/audio/kayyisa-ready-for-pickup.mp3',
 };
 
 interface VoiceDebugSnapshot {
@@ -61,7 +68,7 @@ interface NotificationToneDebugSnapshot {
 interface CustomerToneDebugSnapshot {
   stage: CustomerOrderAlertStage;
   orderNumber?: string;
-  toneSource?: NotificationToneSource | 'voice_processing';
+  toneSource?: NotificationToneSource | 'voice_processing' | 'voice_pickup_ready';
   audioUrl?: string;
   spokenText?: string;
   playedAt: string;
@@ -113,6 +120,16 @@ const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
     text: ORDER_PROCESSING_VOICE_TEXT,
     audioUrl: VOICE_AUDIO_URLS.order_processing,
     chimeNotes: [523.25, 659.25, 783.99, 1046.5],
+  },
+  ready_for_pickup: {
+    kind: 'ready_for_pickup',
+    voiceProfile: 'adult_female',
+    // Nada ramah & ceria untuk pesanan Ambil di Tempat yang sudah siap dijemput
+    pitch: 1.06,
+    rate: 0.96,
+    text: ORDER_READY_FOR_PICKUP_VOICE_TEXT,
+    audioUrl: VOICE_AUDIO_URLS.ready_for_pickup,
+    chimeNotes: [587.33, 783.99, 987.77, 1174.66],
   },
 };
 
@@ -383,6 +400,13 @@ const CUSTOMER_STAGE_TONE_STEPS: Record<CustomerOrderAlertStage, ReadonlyArray<G
     { freq: 783.99, offset: 0.22, duration: 0.24, gain: 0.34, wave: 'sine' },
     { freq: 1046.5, offset: 0.34, duration: 0.32, gain: 0.32, wave: 'sine' },
   ],
+  pickup_ready: [
+    // Melodi hangat & ceria tanda pesanan sudah siap dijemput di kedai
+    { freq: 587.33, offset: 0.0, duration: 0.13, gain: 0.24, wave: 'triangle' },
+    { freq: 783.99, offset: 0.11, duration: 0.14, gain: 0.28, wave: 'triangle' },
+    { freq: 987.77, offset: 0.22, duration: 0.22, gain: 0.32, wave: 'sine' },
+    { freq: 1174.66, offset: 0.34, duration: 0.3, gain: 0.3, wave: 'sine' },
+  ],
   completed: [
     // Fanfare ceria ganda tanda pesanan sudah selesai dan siap diambil / diantar
     { freq: 587.33, offset: 0.0, duration: 0.13, gain: 0.3, wave: 'triangle' },
@@ -403,7 +427,9 @@ export function getCustomerOrderToneSteps(
 export function getCustomerStageNotificationText(
   stage: CustomerOrderAlertStage
 ): string | null {
-  return stage === 'confirmed' ? ORDER_PROCESSING_VOICE_TEXT : null;
+  if (stage === 'confirmed') return ORDER_PROCESSING_VOICE_TEXT;
+  if (stage === 'pickup_ready') return ORDER_READY_FOR_PICKUP_VOICE_TEXT;
+  return null;
 }
 
 let activeCustomAudioEl: HTMLAudioElement | null = null;
@@ -549,14 +575,16 @@ export function playCustomerOrderNotificationSound(
     return false;
   }
 
-  if (stage === 'confirmed') {
-    const voiceConfig = getVoiceConfig('order_processing');
+  if (stage === 'confirmed' || stage === 'pickup_ready') {
+    const voiceKind: KayyisaVoiceKind =
+      stage === 'pickup_ready' ? 'ready_for_pickup' : 'order_processing';
+    const voiceConfig = getVoiceConfig(voiceKind);
     try {
       if (activeCustomAudioEl) {
         activeCustomAudioEl.pause();
         activeCustomAudioEl.currentTime = 0;
       }
-      navigator.vibrate?.([140, 60, 140]);
+      navigator.vibrate?.(stage === 'pickup_ready' ? [180, 60, 180, 60, 220] : [140, 60, 140]);
     } catch {
       // Abaikan jika browser membatasi audio/vibration API
     }
@@ -564,14 +592,14 @@ export function playCustomerOrderNotificationSound(
     window.__kayyisaLastCustomerTone = {
       stage,
       orderNumber: options?.orderNumber,
-      toneSource: 'voice_processing',
+      toneSource: stage === 'pickup_ready' ? 'voice_pickup_ready' : 'voice_processing',
       audioUrl: voiceConfig.audioUrl,
       spokenText: voiceConfig.text,
       playedAt: new Date().toISOString(),
     };
 
     // Chime lembut singkat pengantar agar suara manusia terdengar jernih
-    playToneSequence(CUSTOMER_STAGE_TONE_STEPS.confirmed, 0.18 * norm.toneVolume);
+    playToneSequence(CUSTOMER_STAGE_TONE_STEPS[stage], 0.18 * norm.toneVolume);
     speakVoiceConfig(voiceConfig, {
       volume: Math.max(0.25, Math.min(1, norm.toneVolume)),
     });

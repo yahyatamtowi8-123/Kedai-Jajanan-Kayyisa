@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import {
   MAX_ANNOUNCEMENT_POSTER_LENGTH,
   MAX_ANNOUNCEMENT_FILE_SIZE_BYTES,
+  MAX_QRIS_IMAGE_LENGTH,
+  MAX_PAYMENT_PROOF_LENGTH,
   computeRemainingAnnouncementPosterBudget,
   isSupportedPosterImageFile,
   isValidAnnouncementImageUrl,
+  isValidQrisImageUrl,
+  isValidPaymentProofUrl,
   sanitizeAnnouncementsForSync,
 } from './image';
 
@@ -107,4 +111,51 @@ test('sanitizeAnnouncementsForSync strips invalid imageUrl while keeping valid p
 
   assert.equal(cleaned[0].imageUrl, 'data:image/jpeg;base64,/9j/4AAQ=');
   assert.equal(cleaned[1].imageUrl, undefined);
+});
+
+test('isValidQrisImageUrl and isValidPaymentProofUrl enforce safe formats and length limits', () => {
+  assert.equal(isValidQrisImageUrl('data:image/jpeg;base64,/9j/4AAQSkZJRg=='), true);
+  assert.equal(isValidQrisImageUrl('https://example.com/qris.png'), true);
+  assert.equal(isValidQrisImageUrl(''), false);
+  assert.equal(isValidQrisImageUrl('javascript:alert(1)'), false);
+  assert.equal(
+    isValidQrisImageUrl('data:image/png;base64,' + 'A'.repeat(MAX_QRIS_IMAGE_LENGTH)),
+    false
+  );
+
+  assert.equal(isValidPaymentProofUrl('data:image/webp;base64,UklGRh4='), true);
+  assert.equal(isValidPaymentProofUrl('https://example.com/proof.jpg'), true);
+  assert.equal(isValidPaymentProofUrl('data:image/svg+xml;base64,PHN2Zz4='), false);
+  assert.equal(
+    isValidPaymentProofUrl('data:image/jpeg;base64,' + 'A'.repeat(MAX_PAYMENT_PROOF_LENGTH)),
+    false
+  );
+});
+
+test('computeRemainingAnnouncementPosterBudget accounts for qrisImageUrl size', () => {
+  const baseBudget = computeRemainingAnnouncementPosterBudget({
+    customLogoUrl: 'x'.repeat(150000),
+    qrisImageUrl: '',
+    customNotificationTone: {
+      fileName: 'tone.mp3',
+      mimeType: 'audio/mpeg',
+      sizeBytes: 500000,
+      dataUrl: 'y'.repeat(550000),
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+    announcements: [],
+  });
+  const budgetWithQris = computeRemainingAnnouncementPosterBudget({
+    customLogoUrl: 'x'.repeat(150000),
+    qrisImageUrl: 'data:image/jpeg;base64,' + 'Q'.repeat(100000),
+    customNotificationTone: {
+      fileName: 'tone.mp3',
+      mimeType: 'audio/mpeg',
+      sizeBytes: 500000,
+      dataUrl: 'y'.repeat(550000),
+      updatedAt: '2026-12-01T00:00:00.000Z',
+    },
+    announcements: [],
+  });
+  assert.ok(budgetWithQris < baseBudget);
 });

@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ORDER_PROCESSING_VOICE_TEXT,
+  ORDER_READY_FOR_PICKUP_VOICE_TEXT,
   VOICE_AUDIO_URLS,
   getCustomerOrderToneSteps,
   getCustomerStageNotificationText,
@@ -108,8 +109,24 @@ test('all Kayyisa female voice prompts use shared studio MP3 assets for consiste
   assert.equal(getVoiceAudioUrl('welcome'), '/assets/audio/kayyisa-welcome.mp3');
   assert.equal(getVoiceAudioUrl('order_confirmed'), '/assets/audio/kayyisa-order-confirmed.mp3');
   assert.equal(getVoiceAudioUrl('order_processing'), '/assets/audio/kayyisa-order-processing.mp3');
+  assert.equal(getVoiceAudioUrl('ready_for_pickup'), '/assets/audio/kayyisa-ready-for-pickup.mp3');
   assert.equal(getVoiceConfig('welcome').audioUrl, VOICE_AUDIO_URLS.welcome);
   assert.equal(getVoiceConfig('order_confirmed').audioUrl, VOICE_AUDIO_URLS.order_confirmed);
   assert.equal(getVoiceConfig('order_processing').audioUrl, VOICE_AUDIO_URLS.order_processing);
+  assert.equal(getVoiceConfig('ready_for_pickup').audioUrl, VOICE_AUDIO_URLS.ready_for_pickup);
+});
+
+test('ready_for_pickup voice config and pickup_ready stage return the requested Indonesian message and chime', () => {
+  const cfg = getVoiceConfig('ready_for_pickup');
+  assert.equal(cfg.kind, 'ready_for_pickup');
+  assert.equal(cfg.voiceProfile, 'adult_female');
+  assert.equal(cfg.text, 'Pesanan kamu sudah bisa dijemput, nih. Kami tunggu ya.');
+  assert.equal(cfg.text, ORDER_READY_FOR_PICKUP_VOICE_TEXT);
+  assert.equal(
+    getCustomerStageNotificationText('pickup_ready'),
+    'Pesanan kamu sudah bisa dijemput, nih. Kami tunggu ya.'
+  );
+  const pickupSteps = getCustomerOrderToneSteps('pickup_ready');
+  assert.ok(pickupSteps.length >= 4);
 });
 

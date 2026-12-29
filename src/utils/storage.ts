@@ -89,10 +89,14 @@ export function loadSettings(): StoreSettings {
   const rawLogo = (loaded.customLogoUrl || '').trim();
   const safeLogo =
     rawLogo.startsWith('data:image/') && rawLogo.length >= 149000 ? '' : rawLogo;
+  const rawQris = (loaded.qrisImageUrl || '').trim();
+  const safeQris =
+    rawQris.startsWith('data:image/') && rawQris.length >= 150001 ? '' : rawQris;
   return {
     ...DEFAULT_STORE_SETTINGS,
     ...loaded,
     customLogoUrl: safeLogo,
+    qrisImageUrl: safeQris,
     waAdminOpeningTemplate:
       loaded.waAdminOpeningTemplate ?? DEFAULT_STORE_SETTINGS.waAdminOpeningTemplate,
     waAdminClosingTemplate:
@@ -104,6 +108,15 @@ export function loadSettings(): StoreSettings {
     rewardSettings: {
       ...DEFAULT_REWARD_SETTINGS,
       ...(loaded.rewardSettings || {}),
+    },
+    surveySettings: {
+      ...(DEFAULT_STORE_SETTINGS.surveySettings || {
+        enabled: false,
+        title: 'Survei Kepuasan Pelanggan',
+        description:
+          'Bantu kami menjadi lebih baik dengan membagikan penilaian dan masukan pengalaman belanjamu di Kedai Jajanan Kayyisa.',
+      }),
+      ...(loaded.surveySettings || {}),
     },
     announcements: Array.isArray(loaded.announcements) ? loaded.announcements : [],
     spreadsheetConfig: {

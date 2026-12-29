@@ -17,7 +17,14 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import { normalizeOrderNotificationSettings } from './deviceNotifications';
-import { MAX_ANNOUNCEMENT_POSTER_LENGTH, isValidAnnouncementImageUrl } from './image';
+import {
+  MAX_ANNOUNCEMENT_POSTER_LENGTH,
+  MAX_PAYMENT_PROOF_LENGTH,
+  MAX_QRIS_IMAGE_LENGTH,
+  isValidAnnouncementImageUrl,
+  isValidPaymentProofUrl,
+  isValidQrisImageUrl,
+} from './image';
 import {
   CHAT_MESSAGE_MAX_LENGTH,
   sanitizeChatId,
@@ -36,6 +43,7 @@ import type {
   ChatSenderRole,
   ChatThread,
   CustomerAccount,
+  CustomerSurvey,
   Expense,
   MonthlyWinner,
   Order,
@@ -198,6 +206,15 @@ function buildOrderPayload(order: Order): Record<string, unknown> {
   if (order.customerUid) {
     payload.customerUid = clampStr(order.customerUid, 128);
   }
+  if (order.paymentProofUrl && isValidPaymentProofUrl(order.paymentProofUrl)) {
+    payload.paymentProofUrl = clampStr(String(order.paymentProofUrl).trim(), MAX_PAYMENT_PROOF_LENGTH);
+  }
+  if (order.paymentProofUploadedAt) {
+    payload.paymentProofUploadedAt = clampStr(order.paymentProofUploadedAt, 64);
+  }
+  if (order.readyForPickupAt) {
+    payload.readyForPickupAt = clampStr(order.readyForPickupAt, 64);
+  }
   return stripUndefinedDeep(payload);
 }
 
@@ -301,6 +318,21 @@ function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> 
   }
   if (settings.rewardSettings) {
     payload.rewardSettings = stripUndefinedDeep(settings.rewardSettings);
+  }
+  const cleanQris = String(settings.qrisImageUrl || '').trim();
+  if (cleanQris && isValidQrisImageUrl(cleanQris)) {
+    payload.qrisImageUrl = clampStr(cleanQris, MAX_QRIS_IMAGE_LENGTH);
+  } else {
+    payload.qrisImageUrl = '';
+  }
+  if (settings.surveySettings && typeof settings.surveySettings === 'object') {
+    const sv = settings.surveySettings;
+    payload.surveySettings = {
+      enabled: Boolean(sv.enabled),
+      title: clampStr(String(sv.title || '').trim() || 'Survei Kepuasan Pelanggan', 100),
+      description: clampStr(String(sv.description || '').trim(), 300),
+      ...(sv.updatedAt ? { updatedAt: clampStr(sv.updatedAt, 64) } : {}),
+    };
   }
   if (settings.spreadsheetConfig) {
     payload.spreadsheetConfig = stripUndefinedDeep(settings.spreadsheetConfig);
@@ -1209,3 +1241,65 @@ export function subscribeChatMessages(
     }
   );
 }
+
+function buildSurveyPayload(survey: CustomerSurvey): Record<string, unknown> {
+  const safeRating = Math.max(1, Math.min(5, Math.round(Number(survey.rating) || 5)));
+  const payload: Record<string, unknown> = {
+    id: sanitizeId(survey.id),
+    customerName: ensureMinStr(survey.customerName, 1, 100, 'Pelanggan'),
+    rating: safeRating,
+    comment: clampStr(String(survey.comment || '').trim(), 600),
+    createdAt: clampStr(survey.createdAt || new Date().toISOString(), 64),
+  };
+  if (survey.customerId) {
+    payload.customerId = clampStr(survey.customerId, 128);
+  }
+  if (survey.customerPhone) {
+    payload.customerPhone = clampStr(survey.customerPhone, 20);
+  }
+  return stripUndefinedDeep(payload);
+}
+
+export async function saveSurveyToCloud(survey: CustomerSurvey): Promise<void> {
+  const docId = sanitizeId(survey.id);
+  const path = `surveys/${docId}`;
+  try {
+    await setDoc(doc(db, 'surveys', docId), buildSurveyPayload(survey));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteSurveyFromCloud(surveyId: string): Promise<void> {
+  const docId = sanitizeId(surveyId);
+  const path = `surveys/${docId}`;
+  try {
+    await deleteDoc(doc(db, 'surveys', docId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, path);
+  }
+}
+
+export function subscribeSurveys(callbacks: {
+  onSurveys: (surveys: CustomerSurvey[]) => void;
+  onError?: (err: Error) => void;
+}): Unsubscribe {
+  const q = query(collection(db, 'surveys'), limit(150));
+  return onSnapshot(
+    q,
+    (snap) => {
+      const items = snap.docs
+        .map((d) => d.data() as CustomerSurvey)
+        .sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
+      callbacks.onSurveys(items);
+    },
+    (error) => {
+      try {
+        handleFirestoreError(error, OperationType.LIST, 'surveys');
+      } catch (wrapped) {
+        callbacks.onError?.(wrapped as Error);
+      }
+    }
+  );
+}
+

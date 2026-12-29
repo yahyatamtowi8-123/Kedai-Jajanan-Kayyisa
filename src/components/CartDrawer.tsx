@@ -25,6 +25,7 @@ import {
   validateCheckoutForm,
 } from '../utils/business';
 import { formatRupiah } from '../utils/format';
+import { QrisPaymentSection } from './QrisPaymentSection';
 
 interface CartDrawerProps {
   isOpen: boolean;
@@ -32,6 +33,8 @@ interface CartDrawerProps {
   items: CartItem[];
   loggedInCustomer?: CustomerAccount | null;
   storeWhatsappNumber?: string;
+  storeName?: string;
+  qrisImageUrl?: string;
   onUpdateQty: (productId: string, nextQty: number) => void;
   onRemoveItem: (productId: string) => void;
   onCheckout: (form: CheckoutFormValues) => void;
@@ -51,6 +54,8 @@ export function CartDrawer({
   onClose,
   items,
   loggedInCustomer,
+  storeName,
+  qrisImageUrl,
   onUpdateQty,
   onRemoveItem,
   onCheckout,
@@ -357,6 +362,24 @@ export function CartDrawer({
                     <option value="Tunai">Tunai (Cash / COD)</option>
                   </select>
                 </div>
+
+                {form.paymentMethod === 'QRIS' && (
+                  <QrisPaymentSection
+                    qrisImageUrl={qrisImageUrl}
+                    paymentProofUrl={form.paymentProofUrl}
+                    paymentProofUploadedAt={form.paymentProofUploadedAt}
+                    storeName={storeName}
+                    allowUploadProof
+                    compact
+                    onChangeProof={(nextUrl, uploadedAt) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        paymentProofUrl: nextUrl || undefined,
+                        paymentProofUploadedAt: uploadedAt,
+                      }))
+                    }
+                  />
+                )}
 
                 <div>
                   <label

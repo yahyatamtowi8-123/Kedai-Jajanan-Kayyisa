@@ -63,8 +63,9 @@ service cloud.firestore {
       ]) &&
       data.keys().hasOnly([
         'id', 'orderNumber', 'customerId', 'customerUid', 'customerName', 'customerWhatsapp',
-        'orderType', 'deliveryAddress', 'paymentMethod', 'notes', 'items', 'totalAmount',
-        'totalCost', 'status', 'source', 'createdAt', 'updatedAt'
+        'orderType', 'deliveryAddress', 'paymentMethod', 'paymentProofUrl', 'paymentProofUploadedAt',
+        'notes', 'items', 'totalAmount', 'totalCost', 'status', 'readyForPickupAt',
+        'source', 'createdAt', 'updatedAt'
       ]) &&
       isValidId(data.id) &&
       data.orderNumber is string && data.orderNumber.size() >= 4 && data.orderNumber.size() <= 64 &&
@@ -73,12 +74,15 @@ service cloud.firestore {
       data.orderType in ['Ambil di Tempat', 'Antar ke Alamat'] &&
       data.deliveryAddress is string && data.deliveryAddress.size() <= 300 &&
       data.paymentMethod in ['Tunai', 'Transfer', 'QRIS'] &&
+      (!('paymentProofUrl' in data) || (data.paymentProofUrl is string && data.paymentProofUrl.size() <= 150000)) &&
+      (!('paymentProofUploadedAt' in data) || (data.paymentProofUploadedAt is string && data.paymentProofUploadedAt.size() <= 64)) &&
       data.notes is string && data.notes.size() <= 300 &&
       data.items is list && data.items.size() >= 1 && data.items.size() <= 100 &&
       data.items[0] is map &&
       data.totalAmount is number && data.totalAmount >= 0 && data.totalAmount <= 1000000000 &&
       data.totalCost is number && data.totalCost >= 0 && data.totalCost <= 1000000000 &&
       data.status in ['Menunggu Konfirmasi', 'Diproses', 'Selesai', 'Dibatalkan'] &&
+      (!('readyForPickupAt' in data) || (data.readyForPickupAt is string && data.readyForPickupAt.size() <= 64)) &&
       data.source in ['Online', 'Kasir'] &&
       data.createdAt is string && data.createdAt.size() <= 64 &&
       (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
@@ -158,15 +162,17 @@ service cloud.firestore {
     function isValidStoreSettings(data) {
       return data.keys().hasAll(['storeName']) &&
       data.keys().hasOnly([
-        'storeName', 'tagline', 'address', 'whatsappNumber', 'customLogoUrl',
+        'storeName', 'tagline', 'address', 'whatsappNumber', 'customLogoUrl', 'qrisImageUrl',
         'waOpeningTemplate', 'waClosingTemplate', 'waAdminOpeningTemplate', 'waAdminClosingTemplate',
-        'customNotificationTone', 'notificationSettings', 'rewardSettings', 'spreadsheetConfig', 'announcements', 'updatedAt'
+        'customNotificationTone', 'notificationSettings', 'rewardSettings', 'surveySettings',
+        'spreadsheetConfig', 'announcements', 'updatedAt'
       ]) &&
       data.storeName is string && data.storeName.size() >= 1 && data.storeName.size() <= 100 &&
       (!('tagline' in data) || (data.tagline is string && data.tagline.size() <= 200)) &&
       (!('address' in data) || (data.address is string && data.address.size() <= 250)) &&
       (!('whatsappNumber' in data) || (data.whatsappNumber is string && data.whatsappNumber.size() <= 20)) &&
       (!('customLogoUrl' in data) || (data.customLogoUrl is string && data.customLogoUrl.size() <= 150000)) &&
+      (!('qrisImageUrl' in data) || (data.qrisImageUrl is string && data.qrisImageUrl.size() <= 150000)) &&
       (!('waOpeningTemplate' in data) || (data.waOpeningTemplate is string && data.waOpeningTemplate.size() <= 300)) &&
       (!('waClosingTemplate' in data) || (data.waClosingTemplate is string && data.waClosingTemplate.size() <= 300)) &&
       (!('waAdminOpeningTemplate' in data) || (data.waAdminOpeningTemplate is string && data.waAdminOpeningTemplate.size() <= 350)) &&
@@ -193,6 +199,15 @@ service cloud.firestore {
         data.notificationSettings.defaultToneMode in ['default_mp3', 'gojek_synth']
       )) &&
       (!('rewardSettings' in data) || data.rewardSettings is map) &&
+      (!('surveySettings' in data) || (
+        data.surveySettings is map &&
+        data.surveySettings.keys().hasAll(['enabled', 'title', 'description']) &&
+        data.surveySettings.keys().hasOnly(['enabled', 'title', 'description', 'updatedAt']) &&
+        data.surveySettings.enabled is bool &&
+        data.surveySettings.title is string && data.surveySettings.title.size() >= 1 && data.surveySettings.title.size() <= 100 &&
+        data.surveySettings.description is string && data.surveySettings.description.size() <= 300 &&
+        (!('updatedAt' in data.surveySettings) || (data.surveySettings.updatedAt is string && data.surveySettings.updatedAt.size() <= 64))
+      )) &&
       (!('spreadsheetConfig' in data) || data.spreadsheetConfig is map) &&
       (!('announcements' in data) || (
         data.announcements is list &&
@@ -200,6 +215,18 @@ service cloud.firestore {
         (data.announcements.size() == 0 || data.announcements[0] is map)
       )) &&
       (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64));
+    }
+
+    function isValidSurvey(data) {
+      return data.keys().hasAll(['id', 'customerName', 'rating', 'comment', 'createdAt']) &&
+      data.keys().hasOnly(['id', 'customerId', 'customerName', 'customerPhone', 'rating', 'comment', 'createdAt']) &&
+      isValidId(data.id) &&
+      (!('customerId' in data) || (data.customerId is string && data.customerId.size() <= 128)) &&
+      data.customerName is string && data.customerName.size() >= 1 && data.customerName.size() <= 100 &&
+      (!('customerPhone' in data) || (data.customerPhone is string && data.customerPhone.size() <= 20)) &&
+      data.rating is number && data.rating >= 1 && data.rating <= 5 &&
+      data.comment is string && data.comment.size() <= 600 &&
+      data.createdAt is string && data.createdAt.size() <= 64;
     }
 
     function isValidChatThread(data) {
@@ -381,6 +408,14 @@ service cloud.firestore {
     match /sync_signals/{signalId} {
       allow get: if signalId == 'global' && request.time != null;
       allow create, update: if signalId == 'global' && isValidSyncSignal(incoming());
+    }
+
+    match /surveys/{surveyId} {
+      allow get: if isValidId(surveyId);
+      allow list: if request.time != null;
+      allow create: if isValidId(surveyId) && isValidSurvey(incoming()) &&
+        incoming().id == surveyId;
+      allow delete: if isValidId(surveyId);
     }
   }
 }

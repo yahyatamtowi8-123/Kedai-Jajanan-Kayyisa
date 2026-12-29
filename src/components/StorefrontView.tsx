@@ -50,9 +50,11 @@ import { formatDateTime, formatRupiah } from '../utils/format';
 import { isValidAnnouncementImageUrl } from '../utils/image';
 import type { SyncConnectionStatus } from '../utils/syncStatus';
 import { BrandLogo } from './BrandLogo';
+import { CustomerSurveyCard } from './CustomerSurveyCard';
 import { DraggableFloatingDock } from './DraggableFloatingDock';
 import { OrderTutorialContent } from './OrderTutorialContent';
 import { ProductArtwork } from './ProductArtwork';
+import type { CustomerSurvey } from '../types';
 
 interface StorefrontViewProps {
   products: Product[];
@@ -72,7 +74,7 @@ interface StorefrontViewProps {
   unconfirmedMyOrdersCount?: number;
   customerAlert?: {
     id: string;
-    stage: 'confirmed' | 'completed';
+    stage: 'confirmed' | 'pickup_ready' | 'completed';
     orderNumber: string;
     message: string;
   } | null;
@@ -85,6 +87,7 @@ interface StorefrontViewProps {
   rewardStatus: StorefrontRewardStatus;
   rewardClaims: RewardClaim[];
   onOpenRewardSelection: () => void;
+  onSubmitSurvey?: (survey: CustomerSurvey) => Promise<void>;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   showOrderGuide?: boolean;
@@ -129,6 +132,7 @@ export function StorefrontView({
   rewardStatus,
   rewardClaims,
   onOpenRewardSelection,
+  onSubmitSurvey,
   isFullscreen = false,
   onToggleFullscreen,
   showOrderGuide = false,
@@ -250,9 +254,9 @@ export function StorefrontView({
   return (
     <div className="relative z-10 min-h-screen flex flex-col text-[#231521]">
       {/* Header Utama */}
-      <header className="sticky top-0 z-30 border-b border-pink-100 bg-white/85 backdrop-blur-md">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex flex-col md:flex-row md:items-center md:justify-between gap-3 md:gap-4">
-          <div className="flex items-center justify-between gap-3">
+      <header className="sticky top-0 z-30 border-b border-pink-100 bg-white/90 backdrop-blur-md">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3 flex flex-col md:flex-row md:items-center md:justify-between gap-3 md:gap-4">
+          <div className="flex items-center justify-between gap-3 min-w-0">
             <div className="flex items-center gap-3 min-w-0">
               <BrandLogo
                 logoUrl={settings.customLogoUrl}
@@ -260,10 +264,10 @@ export function StorefrontView({
                 size="md"
               />
               <div className="min-w-0">
-                <h1 className="font-display text-base sm:text-xl font-extrabold tracking-tight text-[#231521] truncate">
+                <h1 className="font-display text-base sm:text-lg font-extrabold tracking-tight text-[#231521] truncate leading-tight">
                   {settings.storeName}
                 </h1>
-                <p className="text-xs sm:text-sm text-pink-700 truncate">{settings.tagline}</p>
+                <p className="text-xs text-pink-700 truncate mt-0.5">{settings.tagline}</p>
               </div>
             </div>
 
@@ -349,8 +353,8 @@ export function StorefrontView({
             </div>
           </div>
 
-          <div className="flex items-center gap-3 w-full md:w-auto">
-            <div className="relative flex-1 md:w-72">
+          <div className="flex items-center gap-2.5 w-full md:w-auto shrink-0">
+            <div className="relative flex-1 md:w-60 lg:w-64">
               <Search className="w-4 h-4 text-pink-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
               <label htmlFor="storefront-search" className="sr-only">
                 Cari menu jajanan
@@ -361,7 +365,7 @@ export function StorefrontView({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder="Cari jajanan favorit..."
-                className="w-full pl-10 pr-8 py-2.5 rounded-2xl border border-pink-200 bg-white/90 text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-pink-500/25 focus:border-pink-500 transition-all"
+                className="w-full h-10 pl-10 pr-8 rounded-2xl border border-pink-200 bg-white/95 text-sm placeholder:text-slate-400 focus:outline-none focus:bg-white focus:ring-2 focus:ring-pink-500/25 focus:border-pink-500 transition-all"
               />
               {searchQuery && (
                 <button
@@ -380,9 +384,9 @@ export function StorefrontView({
               onClick={onOpenChat}
               data-testid="storefront-chat-btn"
               aria-label={`Chat Admin (${unreadChatCount} pesan baru)`}
-              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl border border-pink-200 bg-white text-xs sm:text-sm font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
             >
-              <MessageCircle className="w-4 h-4" />
+              <MessageCircle className="w-4 h-4 shrink-0" />
               <span>Chat Admin</span>
               {unreadChatCount > 0 && (
                 <span className="px-1.5 py-0.5 rounded-full text-[10px] font-mono font-bold tabular-nums bg-[#FF1493] text-white">
@@ -396,9 +400,9 @@ export function StorefrontView({
               onClick={onOpenMyOrders}
               data-testid="storefront-my-orders-btn"
               aria-label={`Buka Pesanan Saya (${myOrdersCount} pesanan)`}
-              className="hidden md:inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-2xl border border-pink-200 bg-white text-xs sm:text-sm font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
             >
-              <ClipboardList className="w-4 h-4" />
+              <ClipboardList className="w-4 h-4 shrink-0" />
               <span>Pesanan Saya</span>
               {myOrdersCount > 0 && (
                 <span
@@ -417,9 +421,9 @@ export function StorefrontView({
               type="button"
               onClick={onOpenCart}
               aria-label={`Buka keranjang belanja (${totalQty} item)`}
-              className="hidden md:inline-flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-[#FDF2F8] border border-pink-200 text-xs sm:text-sm font-semibold text-pink-700 hover:bg-pink-100 transition-colors whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl bg-[#FDF2F8] border border-pink-200 text-xs font-semibold text-pink-700 hover:bg-pink-100 transition-colors whitespace-nowrap shrink-0"
             >
-              <ShoppingBag className="w-4 h-4" />
+              <ShoppingBag className="w-4 h-4 shrink-0" />
               <span>Keranjang</span>
               <span className="font-mono tabular-nums font-bold">({totalQty})</span>
             </button>
@@ -427,7 +431,7 @@ export function StorefrontView({
             <button
               type="button"
               onClick={handleAccountAction}
-              className="hidden md:inline-flex items-center gap-2 px-3.5 py-2 rounded-2xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
+              className="hidden md:inline-flex items-center gap-1.5 h-10 px-3.5 rounded-2xl border border-pink-200 bg-white text-xs font-semibold text-pink-700 hover:bg-[#FDF2F8] transition-colors whitespace-nowrap shrink-0"
             >
               {loggedInCustomer ? (
                 <>
@@ -439,18 +443,18 @@ export function StorefrontView({
                       className="w-5 h-5 rounded-full object-cover"
                     />
                   ) : (
-                    <User className="w-3.5 h-3.5" />
+                    <User className="w-3.5 h-3.5 shrink-0" />
                   )}
-                  <span className="max-w-[110px] truncate">{loggedInCustomer.name}</span>
+                  <span className="max-w-[100px] truncate">{loggedInCustomer.name}</span>
                 </>
               ) : isAdminLoggedIn ? (
                 <>
-                  <Lock className="w-3.5 h-3.5" />
+                  <Lock className="w-3.5 h-3.5 shrink-0" />
                   <span>Panel Admin</span>
                 </>
               ) : (
                 <>
-                  <User className="w-3.5 h-3.5" />
+                  <User className="w-3.5 h-3.5 shrink-0" />
                   <span>Login</span>
                 </>
               )}
@@ -481,7 +485,7 @@ export function StorefrontView({
           >
             <div
               className={`rounded-2xl border px-4 py-3 flex flex-wrap items-center justify-between gap-3 shadow-sm ${
-                customerAlert.stage === 'completed'
+                customerAlert.stage === 'completed' || customerAlert.stage === 'pickup_ready'
                   ? 'bg-emerald-50 border-emerald-300 text-emerald-950'
                   : 'bg-[#FDF2F8] border-pink-300 text-[#231521]'
               }`}
@@ -489,7 +493,7 @@ export function StorefrontView({
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <span
                   className={`w-8 h-8 rounded-xl flex items-center justify-center shrink-0 text-white ${
-                    customerAlert.stage === 'completed'
+                    customerAlert.stage === 'completed' || customerAlert.stage === 'pickup_ready'
                       ? 'bg-emerald-600'
                       : 'bg-gradient-to-br from-[#FF1493] to-[#EC4899]'
                   }`}
@@ -521,51 +525,67 @@ export function StorefrontView({
           </div>
         )}
 
-        {/* Hero Banner */}
-        <section className="bg-gradient-to-br from-[#FDF2F8]/85 via-white/80 to-[#FCE7F3]/75 backdrop-blur-[2px] border-b border-pink-100">
-          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3.5 sm:py-6 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3.5 sm:gap-5">
-            <div className="max-w-2xl space-y-2.5 sm:space-y-3">
+        {/* Hero Banner (Proporsional Kiri-Kanan Desktop) */}
+        <section className="bg-gradient-to-br from-[#FDF2F8]/90 via-white/85 to-[#FCE7F3]/75 backdrop-blur-[2px] border-b border-pink-100">
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 py-5 sm:py-8 grid grid-cols-1 lg:grid-cols-12 gap-5 lg:gap-8 lg:items-center">
+            <div className="lg:col-span-7 space-y-3">
               <p className="text-xs font-semibold tracking-wide text-pink-700 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-[#FF1493]" />
+                <Sparkles className="w-3.5 h-3.5 text-[#FF1493] shrink-0" />
                 <span>Pesan Langsung · Kirim Struk Otomatis ke WhatsApp</span>
               </p>
-              <h2 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#231521] leading-tight [text-wrap:balance]">
+              <h2 className="font-display text-2xl sm:text-4xl font-extrabold tracking-tight text-[#231521] leading-[1.15] [text-wrap:balance]">
                 Jajanan Favorit Keluarga &amp; Anak Muda, Selalu Segar Setiap Hari
               </h2>
-              <p className="text-xs sm:text-base text-slate-600 leading-relaxed max-w-xl">
+              <p className="text-xs sm:text-[15px] text-slate-600 leading-relaxed max-w-xl">
                 Pilih makanan gurih, camilan manis, dan minuman segar favoritmu. Tinggal tambah ke
                 keranjang dan konfirmasi langsung ke WhatsApp kedai.
               </p>
-              <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1 text-xs text-slate-600">
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 pt-1 text-xs text-slate-600">
                 {settings.address.trim() && (
                   <>
                     <span className="inline-flex items-center gap-1.5">
-                      <MapPin className="w-3.5 h-3.5 text-pink-600" />
-                      {settings.address}
+                      <MapPin className="w-3.5 h-3.5 text-pink-600 shrink-0" />
+                      <span>{settings.address}</span>
                     </span>
-                    <span aria-hidden="true">·</span>
+                    <span aria-hidden="true" className="text-pink-300">·</span>
                   </>
                 )}
-                <span className="tabular-nums font-medium text-pink-700">
+                <span className="tabular-nums font-semibold text-pink-700">
                   {availableCount} menu siap dipesan hari ini
                 </span>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 sm:w-auto lg:w-[390px] shrink-0">
-              <div className="rounded-2xl bg-white/95 border border-pink-100 p-3.5 sm:p-4 shadow-xs">
-                <p className="text-xs text-slate-500">Pengambilan</p>
-                <p className="font-display font-bold text-sm text-[#231521] mt-1 whitespace-nowrap">
-                  Ambil &amp; Antar
-                </p>
-                <p className="text-[11px] sm:text-xs text-pink-700 mt-0.5">Fleksibel</p>
-              </div>
-              <div className="rounded-2xl bg-white/95 border border-pink-100 p-3.5 sm:p-4 shadow-xs">
-                <p className="text-xs text-slate-500">Pembayaran</p>
-                <p className="font-display font-bold text-[13px] text-[#231521] mt-1 whitespace-nowrap">
-                  QRIS · Transfer · Tunai
-                </p>
-                <p className="text-[11px] sm:text-xs text-pink-700 mt-0.5">Praktis</p>
+            <div className="lg:col-span-5">
+              <div className="rounded-3xl border border-pink-200/80 bg-white/85 p-3 sm:p-3.5 shadow-xs grid grid-cols-2 gap-2.5 sm:gap-3">
+                <div className="rounded-2xl bg-[#FFFBFD] border border-pink-100 p-3.5 flex flex-col justify-between">
+                  <p className="text-[11px] font-medium text-slate-500">Pengambilan</p>
+                  <p className="font-display font-bold text-sm text-[#231521] mt-1">
+                    Ambil &amp; Antar
+                  </p>
+                  <p className="text-[11px] font-semibold text-pink-700 mt-0.5">Fleksibel</p>
+                </div>
+                <div className="rounded-2xl bg-[#FFFBFD] border border-pink-100 p-3.5 flex flex-col justify-between">
+                  <p className="text-[11px] font-medium text-slate-500">Pembayaran</p>
+                  <p className="font-display font-bold text-[13px] text-[#231521] mt-1 leading-snug">
+                    QRIS · Transfer · Tunai
+                  </p>
+                  <p className="text-[11px] font-semibold text-pink-700 mt-0.5">Praktis</p>
+                </div>
+                <div className="rounded-2xl bg-[#FFFBFD] border border-pink-100 p-3.5 flex flex-col justify-between">
+                  <p className="text-[11px] font-medium text-slate-500">Menu Tersedia</p>
+                  <p className="font-display font-bold text-sm text-[#231521] mt-1 tabular-nums">
+                    {availableCount} Pilihan Segar
+                  </p>
+                  <p className="text-[11px] font-semibold text-pink-700 mt-0.5">Siap Dipesan</p>
+                </div>
+                <div className="rounded-2xl bg-[#FFFBFD] border border-pink-100 p-3.5 flex flex-col justify-between">
+                  <p className="text-[11px] font-medium text-slate-500">Layanan Cepat</p>
+                  <p className="font-display font-bold text-sm text-[#231521] mt-1">
+                    Notif Realtime
+                  </p>
+                  <p className="text-[11px] font-semibold text-pink-700 mt-0.5">Pantau Pesanan</p>
+                </div>
               </div>
             </div>
           </div>
@@ -667,6 +687,17 @@ export function StorefrontView({
           </section>
         )}
 
+        {/* Bilah Survei Kepuasan Pelanggan (Di atas daftar menu, di bawah Pengumuman jika ada) */}
+        {settings.surveySettings?.enabled && onSubmitSurvey && (
+          <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
+            <CustomerSurveyCard
+              surveySettings={settings.surveySettings}
+              loggedInCustomer={loggedInCustomer}
+              onSubmitSurvey={onSubmitSurvey}
+            />
+          </div>
+        )}
+
         {/* Bilah Tata Cara Melakukan Pemesanan (Otomatis untuk Pengguna Baru, Hilang Permanen setelah Ditutup / 24 Jam) */}
         {showOrderGuide && (
           <section
@@ -714,11 +745,23 @@ export function StorefrontView({
             aria-labelledby="monthly-winners-heading"
             className="max-w-6xl mx-auto px-4 sm:px-6 pt-8"
           >
-            <div className="rounded-2xl border border-pink-200 bg-gradient-to-br from-[#FDF2F8]/95 via-white/95 to-[#FCE7F3]/90 p-5 sm:p-6 space-y-4 shadow-xs">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div
+              className={`rounded-3xl border border-pink-200 bg-gradient-to-br from-[#FDF2F8]/95 via-white/95 to-[#FCE7F3]/90 p-5 sm:p-6 shadow-xs ${
+                rewardStatus.winners.length === 1
+                  ? 'grid grid-cols-1 lg:grid-cols-12 lg:items-center gap-5'
+                  : 'space-y-4'
+              }`}
+            >
+              <div
+                className={`flex flex-col gap-3 ${
+                  rewardStatus.winners.length === 1
+                    ? 'lg:col-span-6'
+                    : 'sm:flex-row sm:items-center justify-between'
+                }`}
+              >
                 <div>
                   <p className="text-xs font-bold text-pink-700 flex items-center gap-1.5">
-                    <Award className="w-4 h-4 text-[#FF1493]" />
+                    <Award className="w-4 h-4 text-[#FF1493] shrink-0" />
                     <span>
                       {rewardStatus.isOfficial
                         ? `Pengumuman Resmi Akhir Bulan · ${formatMonthLabel(rewardStatus.monthKey)}`
@@ -734,7 +777,7 @@ export function StorefrontView({
                       : 'Klasemen Sementara Reward Pelanggan'}
                   </h2>
                   {!rewardStatus.isOfficial && (
-                    <p className="text-xs text-slate-600 mt-0.5">
+                    <p className="text-xs text-slate-600 mt-1 max-w-lg leading-relaxed">
                       Penentuan pemenang resmi diumumkan pada akhir bulan. Klaim reward khusus bagi pemenang Juara 1 s.d. {winnerQuota}.
                     </p>
                   )}
@@ -750,7 +793,7 @@ export function StorefrontView({
                           : onOpenCustomerAccount
                         : onOpenLogin
                     }
-                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold hover:brightness-105 transition-all self-start sm:self-auto whitespace-nowrap"
+                    className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-[#FF1493] to-[#EC4899] text-white text-xs sm:text-sm font-semibold hover:brightness-105 transition-all self-start whitespace-nowrap"
                   >
                     <Gift className="w-4 h-4" />
                     <span>
@@ -764,7 +807,15 @@ export function StorefrontView({
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+              <div
+                className={
+                  rewardStatus.winners.length === 1
+                    ? 'lg:col-span-6 grid grid-cols-1'
+                    : rewardStatus.winners.length === 2
+                    ? 'grid grid-cols-1 sm:grid-cols-2 gap-3.5'
+                    : 'grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5'
+                }
+              >
                 {rewardStatus.winners.map((winner) => {
                   const RankIcon =
                     winner.rank === 1 ? Crown : winner.rank === 2 ? Star : Heart;
@@ -775,7 +826,7 @@ export function StorefrontView({
                   return (
                     <article
                       key={`${winner.monthKey}-${winner.rank}`}
-                      className="rounded-2xl border border-pink-100 bg-white p-4 flex flex-col justify-between gap-2.5"
+                      className="rounded-2xl border border-pink-100 bg-white p-4 sm:p-5 flex flex-col justify-between gap-2.5 shadow-xs"
                     >
                       <div className="flex items-start justify-between gap-2">
                         <div>
@@ -805,7 +856,7 @@ export function StorefrontView({
                             {winner.prizeTitle}
                           </p>
                         </div>
-                        <span className="text-xs font-mono font-bold text-pink-700 tabular-nums shrink-0">
+                        <span className="text-sm font-mono font-bold text-pink-700 tabular-nums shrink-0">
                           {formatRupiah(winner.totalSpent)}
                         </span>
                       </div>
@@ -889,7 +940,7 @@ export function StorefrontView({
           ) : (
             <div
               data-testid="product-catalog-grid"
-              className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 sm:gap-3.5"
+              className="grid grid-cols-1 md:grid-cols-2 gap-3 sm:gap-4 items-stretch"
             >
               {filteredProducts.map((product) => {
                 const priceOptions = getProductPriceOptions(product);
@@ -914,12 +965,12 @@ export function StorefrontView({
                   <article
                     key={product.id}
                     data-testid={`product-card-${product.id}`}
-                    className="group rounded-2xl border border-pink-100 bg-white/95 overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-row items-stretch"
+                    className="group h-full rounded-2xl border border-pink-100 bg-white/95 overflow-hidden shadow-xs hover:shadow-md hover:-translate-y-0.5 transition-all duration-200 flex flex-row items-stretch"
                   >
                     {/* Gambar Produk di Sebelah Kiri (HP, Tablet & Desktop) - Klik untuk Pratinjau Penuh */}
                     <div
                       data-testid="product-card-image"
-                      className="w-24 sm:w-28 lg:w-36 min-h-[96px] sm:min-h-[112px] shrink-0 relative overflow-hidden bg-pink-50 border-r border-pink-50"
+                      className="w-24 sm:w-32 lg:w-36 xl:w-40 min-h-[112px] sm:min-h-[128px] shrink-0 relative overflow-hidden bg-pink-50 border-r border-pink-50"
                     >
                       <button
                         type="button"
@@ -1061,7 +1112,7 @@ export function StorefrontView({
                         )}
                       </div>
 
-                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-pink-50">
+                      <div className="mt-auto flex items-center justify-between gap-2 pt-2 border-t border-pink-50">
                         <div className="min-w-0 flex items-baseline gap-1 flex-nowrap">
                           <span className="font-mono text-sm sm:text-base font-bold text-[#231521] tabular-nums whitespace-nowrap shrink-0">
                             {formatRupiah(activeOption.price)}
@@ -1139,12 +1190,13 @@ export function StorefrontView({
         </div>
       </footer>
 
-      {/* Tombol Menu Bulat Mengambang untuk HP & Tablet */}
+      {/* Tombol Menu Bulat Mengambang untuk HP & Tablet (Status Firebase/Sheet disembunyikan untuk Pelanggan) */}
       <DraggableFloatingDock
         ariaLabel="Menu mengambang etalase"
         menuTitle="Menu Etalase Kayyisa"
         storageKey="kayyisa_float_pos_storefront_v1"
         syncStatus={syncStatus}
+        showSyncStatus={false}
         badgeCount={totalQty + unreadChatCount}
         isOpen={floatingMenuOpen}
         onToggleOpen={() => setFloatingMenuOpen((prev) => !prev)}

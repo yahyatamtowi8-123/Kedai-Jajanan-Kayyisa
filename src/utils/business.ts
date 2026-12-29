@@ -445,6 +445,9 @@ export function mergeStoreSettingsSafely(
   const rawLogo = String(base.customLogoUrl || '').trim();
   const safeLogo =
     rawLogo.startsWith('data:image/') && rawLogo.length >= 149000 ? '' : rawLogo;
+  const rawQris = String(base.qrisImageUrl || '').trim();
+  const safeQris =
+    rawQris.startsWith('data:image/') && rawQris.length >= 150001 ? '' : rawQris;
 
   let resolvedUpdatedAt = base.updatedAt;
   if (preferLocal && remote.updatedAt && (!prev.updatedAt || prev.updatedAt <= remote.updatedAt)) {
@@ -456,6 +459,15 @@ export function mergeStoreSettingsSafely(
   const mergedReward: RewardSettings = preferLocal
     ? { ...defaults.rewardSettings, ...remReward, ...prevReward }
     : { ...defaults.rewardSettings, ...prevReward, ...remReward };
+
+  const prevSurvey = prev.surveySettings;
+  const remSurvey = remote.surveySettings;
+  const mergedSurvey =
+    prevSurvey || remSurvey
+      ? preferLocal
+        ? { ...(remSurvey || {}), ...(prevSurvey || {}) }
+        : { ...(prevSurvey || {}), ...(remSurvey || {}) }
+      : undefined;
 
   const prevSheet = prev.spreadsheetConfig || defaults.spreadsheetConfig;
   const remSheet: Partial<NonNullable<StoreSettings['spreadsheetConfig']>> =
@@ -483,10 +495,12 @@ export function mergeStoreSettingsSafely(
   return {
     ...base,
     customLogoUrl: safeLogo,
+    qrisImageUrl: safeQris,
     customNotificationTone: mergedTone,
     notificationSettings: mergedNotifSettings as StoreSettings['notificationSettings'],
     updatedAt: resolvedUpdatedAt,
     rewardSettings: mergedReward,
+    surveySettings: mergedSurvey as StoreSettings['surveySettings'],
     announcements: mergedAnnouncements,
     spreadsheetConfig: {
       ...defaults.spreadsheetConfig,
@@ -514,6 +528,7 @@ export function hasStoreSettingsChanged(a: StoreSettings, b: StoreSettings): boo
   if (a.address !== b.address) return true;
   if (a.whatsappNumber !== b.whatsappNumber) return true;
   if (a.customLogoUrl !== b.customLogoUrl) return true;
+  if ((a.qrisImageUrl || '') !== (b.qrisImageUrl || '')) return true;
   if (a.waOpeningTemplate !== b.waOpeningTemplate) return true;
   if (a.waClosingTemplate !== b.waClosingTemplate) return true;
   if ((a.waAdminOpeningTemplate || '') !== (b.waAdminOpeningTemplate || '')) return true;
@@ -532,6 +547,9 @@ export function hasStoreSettingsChanged(a: StoreSettings, b: StoreSettings): boo
     return true;
   }
   if (JSON.stringify(a.rewardSettings || null) !== JSON.stringify(b.rewardSettings || null)) {
+    return true;
+  }
+  if (JSON.stringify(a.surveySettings || null) !== JSON.stringify(b.surveySettings || null)) {
     return true;
   }
   if (JSON.stringify(a.announcements || []) !== JSON.stringify(b.announcements || [])) {
