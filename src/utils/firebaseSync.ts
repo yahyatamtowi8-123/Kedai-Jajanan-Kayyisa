@@ -17,6 +17,7 @@ import {
 } from 'firebase/firestore';
 import { OperationType, db, handleFirestoreError } from '../firebase';
 import { normalizeOrderNotificationSettings } from './deviceNotifications';
+import { MAX_ANNOUNCEMENT_POSTER_LENGTH, isValidAnnouncementImageUrl } from './image';
 import {
   CHAT_MESSAGE_MAX_LENGTH,
   sanitizeChatId,
@@ -320,6 +321,9 @@ function buildSettingsPayload(settings: StoreSettings): Record<string, unknown> 
         enabled: Boolean(ann.enabled),
         createdAt: clampStr(ann.createdAt || new Date().toISOString(), 64),
       };
+      if (ann.imageUrl && isValidAnnouncementImageUrl(ann.imageUrl)) {
+        item.imageUrl = clampStr(String(ann.imageUrl).trim(), MAX_ANNOUNCEMENT_POSTER_LENGTH);
+      }
       if (ann.updatedAt) {
         item.updatedAt = clampStr(ann.updatedAt, 64);
       }

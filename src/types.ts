@@ -155,6 +155,7 @@ export interface StoreAnnouncement {
   title: string;
   message: string;
   category: AnnouncementCategory;
+  imageUrl?: string;
   enabled: boolean;
   createdAt: string;
   updatedAt?: string;

@@ -31,6 +31,7 @@ import type {
   ProductCategory,
   ProductPriceOption,
   RewardClaim,
+  StoreAnnouncement,
   StoreSettings,
 } from '../types';
 import {
@@ -46,6 +47,7 @@ import {
   type StorefrontRewardStatus,
 } from '../utils/business';
 import { formatDateTime, formatRupiah } from '../utils/format';
+import { isValidAnnouncementImageUrl } from '../utils/image';
 import type { SyncConnectionStatus } from '../utils/syncStatus';
 import { BrandLogo } from './BrandLogo';
 import { DraggableFloatingDock } from './DraggableFloatingDock';
@@ -136,20 +138,22 @@ export function StorefrontView({
   const [activeCategory, setActiveCategory] = useState<CategoryFilter>('Semua');
   const [floatingMenuOpen, setFloatingMenuOpen] = useState(false);
   const [previewProduct, setPreviewProduct] = useState<Product | null>(null);
+  const [previewAnnouncement, setPreviewAnnouncement] = useState<StoreAnnouncement | null>(null);
   const [selectedChoices, setSelectedChoices] = useState<
     Record<string, { priceOptionId?: string; variation?: string }>
   >({});
 
   useEffect(() => {
-    if (!previewProduct) return;
+    if (!previewProduct && !previewAnnouncement) return;
     const handleKeyDown = (e: globalThis.KeyboardEvent) => {
       if (e.key === 'Escape') {
         setPreviewProduct(null);
+        setPreviewAnnouncement(null);
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [previewProduct]);
+  }, [previewProduct, previewAnnouncement]);
 
   const { cartKeyMap, productTotalQtyMap } = useMemo(() => {
     const keyMap = new Map<string, number>();
@@ -588,30 +592,76 @@ export function StorefrontView({
                 </span>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {activeAnnouncements.map((ann) => (
-                  <article
-                    key={ann.id}
-                    className="rounded-xl border border-pink-100 bg-[#FDF2F8]/60 p-3.5 space-y-1.5"
-                  >
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <span
-                        className={`inline-flex items-center px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${getAnnouncementBadgeClasses(
-                          ann.category
-                        )}`}
+              <div
+                className={
+                  activeAnnouncements.length === 1
+                    ? 'grid grid-cols-1 gap-3'
+                    : 'grid grid-cols-1 md:grid-cols-2 gap-3'
+                }
+              >
+                {activeAnnouncements.map((ann) => {
+                  const hasPoster = Boolean(
+                    ann.imageUrl && isValidAnnouncementImageUrl(ann.imageUrl)
+                  );
+                  const isSingleWithPoster = activeAnnouncements.length === 1 && hasPoster;
+                  return (
+                    <article
+                      key={ann.id}
+                      data-testid={`storefront-announcement-${ann.id}`}
+                      className={`rounded-xl border border-pink-100 bg-[#FDF2F8]/60 p-3.5 sm:p-4 gap-3.5 flex flex-col ${
+                        isSingleWithPoster ? 'md:flex-row md:items-start' : ''
+                      }`}
+                    >
+                      {hasPoster && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewAnnouncement(ann)}
+                          data-testid={`announcement-poster-btn-${ann.id}`}
+                          aria-label={`Lihat poster penuh ${ann.title}`}
+                          title={`Klik untuk melihat poster penuh ${ann.title}`}
+                          className={`group relative rounded-xl overflow-hidden border border-pink-200/80 bg-white flex items-center justify-center max-h-72 cursor-zoom-in focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FF1493] shrink-0 ${
+                            isSingleWithPoster ? 'w-full md:w-80 order-2 md:order-1' : 'w-full order-2'
+                          }`}
+                        >
+                          <img
+                            src={ann.imageUrl}
+                            alt={`Poster ${ann.title}`}
+                            referrerPolicy="no-referrer"
+                            className="w-full max-h-72 object-contain"
+                          />
+                          <span className="absolute bottom-2 right-2 w-8 h-8 rounded-lg bg-black/55 text-white flex items-center justify-center opacity-85 group-hover:opacity-100 transition-opacity">
+                            <ZoomIn className="w-4 h-4" />
+                          </span>
+                        </button>
+                      )}
+
+                      <div
+                        className={`space-y-2 flex-1 min-w-0 ${
+                          isSingleWithPoster ? 'order-1 md:order-2' : 'order-1'
+                        }`}
                       >
-                        {ann.category}
-                      </span>
-                      <span className="text-[11px] text-slate-400">
-                        {formatDateTime(ann.updatedAt || ann.createdAt)}
-                      </span>
-                    </div>
-                    <h3 className="font-display text-sm font-bold text-[#231521]">{ann.title}</h3>
-                    <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed">
-                      {ann.message}
-                    </p>
-                  </article>
-                ))}
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span
+                            className={`inline-flex items-center px-2 py-0.5 rounded-lg border text-[11px] font-semibold ${getAnnouncementBadgeClasses(
+                              ann.category
+                            )}`}
+                          >
+                            {ann.category}
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            {formatDateTime(ann.updatedAt || ann.createdAt)}
+                          </span>
+                        </div>
+                        <h3 className="font-display text-sm sm:text-base font-bold text-[#231521]">
+                          {ann.title}
+                        </h3>
+                        <p className="text-xs sm:text-sm text-slate-700 whitespace-pre-line leading-relaxed">
+                          {ann.message}
+                        </p>
+                      </div>
+                    </article>
+                  );
+                })}
               </div>
             </div>
           </section>
@@ -1312,6 +1362,57 @@ export function StorefrontView({
               <span className="font-mono text-sm sm:text-base font-bold text-[#FF1493] tabular-nums shrink-0">
                 {formatRupiah(getProductPriceOptions(previewProduct)[0].price)}
               </span>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Modal Pratinjau Poster Pengumuman Penuh */}
+      {previewAnnouncement && previewAnnouncement.imageUrl && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-xs p-3 sm:p-6"
+          onClick={() => setPreviewAnnouncement(null)}
+        >
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label={`Pratinjau poster ${previewAnnouncement.title}`}
+            data-testid="announcement-poster-preview-modal"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-2xl rounded-3xl bg-white border border-pink-200 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]"
+          >
+            <div className="px-4 sm:px-5 py-3 border-b border-pink-100 flex items-center justify-between gap-3 bg-[#FDF2F8]/80 shrink-0">
+              <div className="min-w-0">
+                <p className="text-[11px] font-semibold text-pink-700">
+                  {previewAnnouncement.category} · {formatDateTime(previewAnnouncement.updatedAt || previewAnnouncement.createdAt)}
+                </p>
+                <h3 className="font-display text-sm sm:text-base font-extrabold text-[#231521] truncate">
+                  {previewAnnouncement.title}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewAnnouncement(null)}
+                aria-label="Tutup pratinjau poster pengumuman"
+                data-testid="close-announcement-poster-preview"
+                className="w-9 h-9 rounded-xl border border-pink-200 bg-white flex items-center justify-center text-slate-600 hover:bg-pink-50 hover:text-pink-700 transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="bg-slate-950/95 flex items-center justify-center p-3 sm:p-5 overflow-hidden flex-1 min-h-[240px]">
+              <img
+                src={previewAnnouncement.imageUrl}
+                alt={`Poster ${previewAnnouncement.title}`}
+                referrerPolicy="no-referrer"
+                className="max-h-[68vh] w-auto max-w-full object-contain rounded-2xl shadow-lg"
+              />
+            </div>
+
+            <div className="px-4 sm:px-5 py-3.5 bg-white border-t border-pink-100 shrink-0">
+              <p className="text-xs text-slate-700 whitespace-pre-line leading-relaxed max-h-28 overflow-y-auto">
+                {previewAnnouncement.message}
+              </p>
             </div>
           </div>
         </div>
