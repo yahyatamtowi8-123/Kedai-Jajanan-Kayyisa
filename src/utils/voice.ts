@@ -11,10 +11,11 @@ import type { OrderNotificationSettings } from '../types';
 const VOICE_MUTE_KEY = 'kayyisa_voice_muted_v1';
 const NOTIFICATION_MUTE_KEY = 'kayyisa_notif_sound_muted_v1';
 
-export type KayyisaVoiceKind = 'welcome' | 'order_confirmed';
+export type KayyisaVoiceKind = 'welcome' | 'order_confirmed' | 'order_processing';
 export type KayyisaVoiceProfile = 'child_girl' | 'adult_female';
 export type CustomerOrderAlertStage = 'confirmed' | 'completed';
 export type NotificationToneSource = 'custom' | 'default_mp3' | 'default_gojek';
+export const ORDER_PROCESSING_VOICE_TEXT = 'Pesananmu sedang diproses, mohon menunggu ya';
 
 export interface VoiceConfig {
   kind: KayyisaVoiceKind;
@@ -50,7 +51,8 @@ interface NotificationToneDebugSnapshot {
 interface CustomerToneDebugSnapshot {
   stage: CustomerOrderAlertStage;
   orderNumber?: string;
-  toneSource?: NotificationToneSource;
+  toneSource?: NotificationToneSource | 'voice_processing';
+  spokenText?: string;
   playedAt: string;
 }
 
@@ -88,6 +90,15 @@ const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
     rate: 0.95,
     text: 'Terima kasih atas pesanan Anda di Kedai Jajanan Kayyisa. Data pesanan Anda telah kami terima, mohon kesediaannya menunggu konfirmasi dari admin kami.',
     chimeNotes: [587.33, 739.99, 880],
+  },
+  order_processing: {
+    kind: 'order_processing',
+    voiceProfile: 'adult_female',
+    // Nada hangat & ramah untuk pelanggan saat pesanan dikonfirmasi dan mulai diproses
+    pitch: 1.04,
+    rate: 0.96,
+    text: ORDER_PROCESSING_VOICE_TEXT,
+    chimeNotes: [523.25, 659.25, 783.99, 1046.5],
   },
 };
 
@@ -342,6 +353,12 @@ export function getCustomerOrderToneSteps(
   return CUSTOMER_STAGE_TONE_STEPS[stage];
 }
 
+export function getCustomerStageNotificationText(
+  stage: CustomerOrderAlertStage
+): string | null {
+  return stage === 'confirmed' ? ORDER_PROCESSING_VOICE_TEXT : null;
+}
+
 let activeCustomAudioEl: HTMLAudioElement | null = null;
 
 export function resolveNotificationTonePlan(params: {
@@ -485,6 +502,34 @@ export function playCustomerOrderNotificationSound(
     return false;
   }
 
+  if (stage === 'confirmed') {
+    const voiceConfig = getVoiceConfig('order_processing');
+    try {
+      if (activeCustomAudioEl) {
+        activeCustomAudioEl.pause();
+        activeCustomAudioEl.currentTime = 0;
+      }
+      navigator.vibrate?.([140, 60, 140]);
+    } catch {
+      // Abaikan jika browser membatasi audio/vibration API
+    }
+
+    window.__kayyisaLastCustomerTone = {
+      stage,
+      orderNumber: options?.orderNumber,
+      toneSource: 'voice_processing',
+      spokenText: voiceConfig.text,
+      playedAt: new Date().toISOString(),
+    };
+
+    // Chime lembut singkat pengantar agar suara bahasa Indonesia terdengar jelas
+    playToneSequence(CUSTOMER_STAGE_TONE_STEPS.confirmed, 0.22 * norm.toneVolume);
+    speakVoiceConfig(voiceConfig, {
+      volume: Math.max(0.25, Math.min(1, norm.toneVolume)),
+    });
+    return true;
+  }
+
   const customMeta = getCustomNotificationToneMeta();
   const cachedCustomUrl = getCachedCustomNotificationToneUrl();
   const plan = resolveNotificationTonePlan({
@@ -501,7 +546,7 @@ export function playCustomerOrderNotificationSound(
   };
 
   try {
-    navigator.vibrate?.(stage === 'completed' ? [180, 70, 240] : [140, 60, 140]);
+    navigator.vibrate?.([180, 70, 240]);
   } catch {
     // Abaikan jika browser membatasi vibration API
   }
@@ -674,15 +719,12 @@ export function playOrderNotificationSound(options?: {
   return playDefaultGojekOrderTone(norm.toneVolume);
 }
 
-export function playKayyisaVoice(
-  kind: KayyisaVoiceKind,
-  options?: { force?: boolean; onStarted?: () => void }
+function speakVoiceConfig(
+  config: VoiceConfig,
+  options?: { volume?: number; onStarted?: () => void }
 ): boolean {
-  if (typeof window === 'undefined') return false;
-  if (!options?.force && isVoiceMuted()) return false;
-
-  const config = getVoiceConfig(kind);
   const currentGen = ++speechGeneration;
+  const volume = Math.max(0.1, Math.min(1, options?.volume ?? 1));
 
   window.__kayyisaLastVoice = {
     kind: config.kind,
@@ -693,8 +735,6 @@ export function playKayyisaVoice(
     text: config.text,
     playedAt: new Date().toISOString(),
   };
-
-  playSweetChime(config);
 
   if (!('speechSynthesis' in window)) {
     return false;
@@ -708,7 +748,7 @@ export function playKayyisaVoice(
       utterance.lang = 'id-ID';
       utterance.pitch = config.pitch;
       utterance.rate = config.rate;
-      utterance.volume = 1;
+      utterance.volume = volume;
 
       const voices = window.speechSynthesis.getVoices();
       const selected = pickIndonesianVoice(voices, config.voiceProfile);
@@ -759,6 +799,18 @@ export function playKayyisaVoice(
   } catch {
     return false;
   }
+}
+
+export function playKayyisaVoice(
+  kind: KayyisaVoiceKind,
+  options?: { force?: boolean; onStarted?: () => void }
+): boolean {
+  if (typeof window === 'undefined') return false;
+  if (!options?.force && isVoiceMuted()) return false;
+
+  const config = getVoiceConfig(kind);
+  playSweetChime(config);
+  return speakVoiceConfig(config, { onStarted: options?.onStarted });
 }
 
 export function stopKayyisaVoice(): void {

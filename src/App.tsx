@@ -697,7 +697,7 @@ export default function App() {
           orderNumber: ord.orderNumber,
           notificationSettings: settings.notificationSettings,
         });
-        const msg = `Pesanan ${ord.orderNumber} telah dikonfirmasi Admin & sedang diproses!`;
+        const msg = `Pesanan ${ord.orderNumber} dikonfirmasi — Pesananmu sedang diproses, mohon menunggu ya.`;
         setCustomerAlert({
           id: `${ord.id}-confirmed-${Date.now()}`,
           stage: 'confirmed',

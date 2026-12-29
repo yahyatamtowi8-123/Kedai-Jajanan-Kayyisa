@@ -332,13 +332,22 @@ export function SettingsTab({
     showSuccess('Memutar pratinjau nada notifikasi chat...');
   };
 
+  const handleTestCustomerConfirmedTone = () => {
+    playCustomerOrderNotificationSound('confirmed', {
+      force: true,
+      orderNumber: 'TEST-01',
+      notificationSettings: notifSettingsForm,
+    });
+    showSuccess('Memutar suara notifikasi: "Pesananmu sedang diproses, mohon menunggu ya"');
+  };
+
   const handleTestCustomerTone = () => {
     playCustomerOrderNotificationSound('completed', {
       force: true,
       orderNumber: 'TEST-01',
       notificationSettings: notifSettingsForm,
     });
-    showSuccess('Memutar pratinjau nada notifikasi pelanggan...');
+    showSuccess('Memutar pratinjau nada notifikasi pesanan selesai...');
   };
 
   const handleSaveNotificationSettings = () => {
@@ -1495,12 +1504,22 @@ export function SettingsTab({
 
                   <button
                     type="button"
+                    onClick={handleTestCustomerConfirmedTone}
+                    data-testid="settings-test-customer-confirmed-btn"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-white text-[11px] font-semibold text-pink-700 hover:bg-pink-50"
+                  >
+                    <Play className="w-3 h-3" />
+                    <span>Tes Suara Diproses</span>
+                  </button>
+
+                  <button
+                    type="button"
                     onClick={handleTestCustomerTone}
                     data-testid="settings-test-customer-tone-btn"
                     className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl border border-pink-200 bg-white text-[11px] font-semibold text-pink-700 hover:bg-pink-50"
                   >
                     <Play className="w-3 h-3" />
-                    <span>Tes Nada Pelanggan</span>
+                    <span>Tes Nada Selesai</span>
                   </button>
                 </div>
               </div>

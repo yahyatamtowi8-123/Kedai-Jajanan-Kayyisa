@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  ORDER_PROCESSING_VOICE_TEXT,
   getCustomerOrderToneSteps,
+  getCustomerStageNotificationText,
+  getVoiceConfig,
   isIndonesianVoiceDescriptor,
   pickVoiceDescriptorMatch,
   resolveNotificationTonePlan,
@@ -84,5 +87,18 @@ test('resolveNotificationTonePlan uses Pesan Masuk Kayyisa MP3 as default app no
   assert.equal(synthPlan.source, 'default_gojek');
   assert.equal(synthPlan.audioUrl, undefined);
   assert.equal(synthPlan.volume, 0.8);
+});
+
+test('order_processing voice config and confirmed stage return the exact requested Indonesian message', () => {
+  const cfg = getVoiceConfig('order_processing');
+  assert.equal(cfg.kind, 'order_processing');
+  assert.equal(cfg.voiceProfile, 'adult_female');
+  assert.equal(cfg.text, 'Pesananmu sedang diproses, mohon menunggu ya');
+  assert.equal(cfg.text, ORDER_PROCESSING_VOICE_TEXT);
+  assert.equal(
+    getCustomerStageNotificationText('confirmed'),
+    'Pesananmu sedang diproses, mohon menunggu ya'
+  );
+  assert.equal(getCustomerStageNotificationText('completed'), null);
 });
 
