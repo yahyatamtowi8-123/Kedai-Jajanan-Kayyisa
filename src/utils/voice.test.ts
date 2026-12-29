@@ -2,8 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   ORDER_PROCESSING_VOICE_TEXT,
+  VOICE_AUDIO_URLS,
   getCustomerOrderToneSteps,
   getCustomerStageNotificationText,
+  getVoiceAudioUrl,
   getVoiceConfig,
   isIndonesianVoiceDescriptor,
   pickVoiceDescriptorMatch,
@@ -100,5 +102,14 @@ test('order_processing voice config and confirmed stage return the exact request
     'Pesananmu sedang diproses, mohon menunggu ya'
   );
   assert.equal(getCustomerStageNotificationText('completed'), null);
+});
+
+test('all Kayyisa female voice prompts use shared studio MP3 assets for consistent sound across devices', () => {
+  assert.equal(getVoiceAudioUrl('welcome'), '/assets/audio/kayyisa-welcome.mp3');
+  assert.equal(getVoiceAudioUrl('order_confirmed'), '/assets/audio/kayyisa-order-confirmed.mp3');
+  assert.equal(getVoiceAudioUrl('order_processing'), '/assets/audio/kayyisa-order-processing.mp3');
+  assert.equal(getVoiceConfig('welcome').audioUrl, VOICE_AUDIO_URLS.welcome);
+  assert.equal(getVoiceConfig('order_confirmed').audioUrl, VOICE_AUDIO_URLS.order_confirmed);
+  assert.equal(getVoiceConfig('order_processing').audioUrl, VOICE_AUDIO_URLS.order_processing);
 });
 

@@ -23,8 +23,16 @@ export interface VoiceConfig {
   pitch: number;
   rate: number;
   text: string;
+  audioUrl: string;
   chimeNotes: number[];
 }
+
+export const STUDIO_VOICE_LABEL = 'Kayyisa Studio Female (id-ID)';
+export const VOICE_AUDIO_URLS: Record<KayyisaVoiceKind, string> = {
+  welcome: '/assets/audio/kayyisa-welcome.mp3',
+  order_confirmed: '/assets/audio/kayyisa-order-confirmed.mp3',
+  order_processing: '/assets/audio/kayyisa-order-processing.mp3',
+};
 
 interface VoiceDebugSnapshot {
   kind: KayyisaVoiceKind;
@@ -32,6 +40,8 @@ interface VoiceDebugSnapshot {
   pitch: number;
   rate: number;
   lang: string;
+  playbackSource?: 'studio_mp3' | 'speech_synthesis';
+  audioUrl?: string;
   selectedVoiceName?: string;
   selectedVoiceLang?: string;
   text: string;
@@ -52,6 +62,7 @@ interface CustomerToneDebugSnapshot {
   stage: CustomerOrderAlertStage;
   orderNumber?: string;
   toneSource?: NotificationToneSource | 'voice_processing';
+  audioUrl?: string;
   spokenText?: string;
   playedAt: string;
 }
@@ -80,6 +91,7 @@ const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
     pitch: 1.04,
     rate: 0.96,
     text: 'Selamat datang di Kedai Jajanan Kayyisa. Silakan masuk atau daftar akun untuk memesan jajanan favorit Anda hari ini.',
+    audioUrl: VOICE_AUDIO_URLS.welcome,
     chimeNotes: [523.25, 659.25, 783.99],
   },
   order_confirmed: {
@@ -89,6 +101,7 @@ const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
     pitch: 1.04,
     rate: 0.95,
     text: 'Terima kasih atas pesanan Anda di Kedai Jajanan Kayyisa. Data pesanan Anda telah kami terima, mohon kesediaannya menunggu konfirmasi dari admin kami.',
+    audioUrl: VOICE_AUDIO_URLS.order_confirmed,
     chimeNotes: [587.33, 739.99, 880],
   },
   order_processing: {
@@ -98,6 +111,7 @@ const VOICE_CONFIGS: Record<KayyisaVoiceKind, VoiceConfig> = {
     pitch: 1.04,
     rate: 0.96,
     text: ORDER_PROCESSING_VOICE_TEXT,
+    audioUrl: VOICE_AUDIO_URLS.order_processing,
     chimeNotes: [523.25, 659.25, 783.99, 1046.5],
   },
 };
@@ -106,8 +120,14 @@ export function getVoiceConfig(kind: KayyisaVoiceKind): VoiceConfig {
   return VOICE_CONFIGS[kind];
 }
 
+export function getVoiceAudioUrl(kind: KayyisaVoiceKind): string {
+  return VOICE_CONFIGS[kind].audioUrl;
+}
+
 let voicesPreloaded = false;
 let speechGeneration = 0;
+let activeVoiceAudioEl: HTMLAudioElement | null = null;
+const preloadedVoiceAudioMap = new Map<string, HTMLAudioElement>();
 
 export function isVoiceMuted(): boolean {
   try {
@@ -149,8 +169,35 @@ export function setNotificationSoundMuted(muted: boolean): void {
   }
 }
 
+function getOrCreatePreloadedVoiceAudio(url: string): HTMLAudioElement | null {
+  if (typeof window === 'undefined' || typeof Audio === 'undefined') return null;
+  const cached = preloadedVoiceAudioMap.get(url);
+  if (cached) return cached;
+  try {
+    const audio = new Audio(url);
+    audio.preload = 'auto';
+    preloadedVoiceAudioMap.set(url, audio);
+    return audio;
+  } catch {
+    return null;
+  }
+}
+
 export function warmUpKayyisaVoice(): void {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  if (typeof window === 'undefined') return;
+  // Preload audio studio perempuan agar suara sama & instan di semua perangkat
+  Object.values(VOICE_AUDIO_URLS).forEach((url) => {
+    const el = getOrCreatePreloadedVoiceAudio(url);
+    if (el && el.readyState === 0) {
+      try {
+        el.load();
+      } catch {
+        // Abaikan jika browser membatasi preload audio
+      }
+    }
+  });
+
+  if (!('speechSynthesis' in window)) return;
   try {
     const load = () => {
       window.speechSynthesis.getVoices();
@@ -518,12 +565,13 @@ export function playCustomerOrderNotificationSound(
       stage,
       orderNumber: options?.orderNumber,
       toneSource: 'voice_processing',
+      audioUrl: voiceConfig.audioUrl,
       spokenText: voiceConfig.text,
       playedAt: new Date().toISOString(),
     };
 
-    // Chime lembut singkat pengantar agar suara bahasa Indonesia terdengar jelas
-    playToneSequence(CUSTOMER_STAGE_TONE_STEPS.confirmed, 0.22 * norm.toneVolume);
+    // Chime lembut singkat pengantar agar suara manusia terdengar jernih
+    playToneSequence(CUSTOMER_STAGE_TONE_STEPS.confirmed, 0.18 * norm.toneVolume);
     speakVoiceConfig(voiceConfig, {
       volume: Math.max(0.25, Math.min(1, norm.toneVolume)),
     });
@@ -719,23 +767,12 @@ export function playOrderNotificationSound(options?: {
   return playDefaultGojekOrderTone(norm.toneVolume);
 }
 
-function speakVoiceConfig(
+function speakViaSpeechSynthesisFallback(
   config: VoiceConfig,
-  options?: { volume?: number; onStarted?: () => void }
+  currentGen: number,
+  volume: number,
+  onStarted?: () => void
 ): boolean {
-  const currentGen = ++speechGeneration;
-  const volume = Math.max(0.1, Math.min(1, options?.volume ?? 1));
-
-  window.__kayyisaLastVoice = {
-    kind: config.kind,
-    voiceProfile: config.voiceProfile,
-    pitch: config.pitch,
-    rate: config.rate,
-    lang: 'id-ID',
-    text: config.text,
-    playedAt: new Date().toISOString(),
-  };
-
   if (!('speechSynthesis' in window)) {
     return false;
   }
@@ -763,6 +800,7 @@ function speakVoiceConfig(
         pitch: config.pitch,
         rate: config.rate,
         lang: utterance.lang,
+        playbackSource: 'speech_synthesis',
         selectedVoiceName: selected?.name,
         selectedVoiceLang: selected?.lang,
         text: config.text,
@@ -770,7 +808,7 @@ function speakVoiceConfig(
       };
 
       utterance.onstart = () => {
-        options?.onStarted?.();
+        onStarted?.();
       };
 
       window.speechSynthesis.speak(utterance);
@@ -801,6 +839,94 @@ function speakVoiceConfig(
   }
 }
 
+function stopActiveVoicePlayback(): void {
+  if (activeVoiceAudioEl) {
+    try {
+      activeVoiceAudioEl.pause();
+      activeVoiceAudioEl.currentTime = 0;
+    } catch {
+      // Abaikan
+    }
+    activeVoiceAudioEl = null;
+  }
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try {
+      window.speechSynthesis.cancel();
+    } catch {
+      // Abaikan
+    }
+  }
+}
+
+function speakVoiceConfig(
+  config: VoiceConfig,
+  options?: { volume?: number; onStarted?: () => void }
+): boolean {
+  const currentGen = ++speechGeneration;
+  const volume = Math.max(0.1, Math.min(1, options?.volume ?? 1));
+
+  stopActiveVoicePlayback();
+
+  window.__kayyisaLastVoice = {
+    kind: config.kind,
+    voiceProfile: config.voiceProfile,
+    pitch: config.pitch,
+    rate: config.rate,
+    lang: 'id-ID',
+    playbackSource: 'studio_mp3',
+    audioUrl: config.audioUrl,
+    selectedVoiceName: STUDIO_VOICE_LABEL,
+    selectedVoiceLang: 'id-ID',
+    text: config.text,
+    playedAt: new Date().toISOString(),
+  };
+
+  // Utamakan rekaman audio studio manusia agar suara 100% sama & natural di semua perangkat
+  const audio = getOrCreatePreloadedVoiceAudio(config.audioUrl);
+  if (audio) {
+    try {
+      audio.currentTime = 0;
+      audio.volume = volume;
+      activeVoiceAudioEl = audio;
+
+      let startedNotified = false;
+      const notifyStarted = () => {
+        if (startedNotified || currentGen !== speechGeneration) return;
+        startedNotified = true;
+        options?.onStarted?.();
+      };
+
+      audio.onplaying = notifyStarted;
+      audio.onended = () => {
+        if (activeVoiceAudioEl === audio) {
+          activeVoiceAudioEl = null;
+        }
+      };
+
+      const playPromise = audio.play();
+      if (playPromise && typeof playPromise.catch === 'function') {
+        playPromise.catch((err: unknown) => {
+          if (currentGen !== speechGeneration) return;
+          const errName =
+            err && typeof err === 'object' && 'name' in err
+              ? String((err as { name?: unknown }).name || '')
+              : '';
+          // Jangan jatuh ke suara bot saat autoplay diblokir atau dibatalkan oleh pemutaran baru
+          if (errName === 'NotAllowedError' || errName === 'AbortError') {
+            return;
+          }
+          speakViaSpeechSynthesisFallback(config, currentGen, volume, options?.onStarted);
+        });
+      }
+      return true;
+    } catch {
+      // Lanjut ke fallback hanya jika Audio API benar-benar gagal
+    }
+  }
+
+  return speakViaSpeechSynthesisFallback(config, currentGen, volume, options?.onStarted);
+}
+
 export function playKayyisaVoice(
   kind: KayyisaVoiceKind,
   options?: { force?: boolean; onStarted?: () => void }
@@ -815,10 +941,5 @@ export function playKayyisaVoice(
 
 export function stopKayyisaVoice(): void {
   speechGeneration += 1;
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
-  try {
-    window.speechSynthesis.cancel();
-  } catch {
-    // Abaikan
-  }
+  stopActiveVoicePlayback();
 }
