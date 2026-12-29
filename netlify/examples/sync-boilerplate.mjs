@@ -1,11 +1,13 @@
 /**
  * Boilerplate Netlify Function untuk endpoint PostgreSQL (/.netlify/functions/sync-boilerplate)
+ * Disimpan di /netlify/examples/ agar Netlify tidak gagal mem-bundle dependency `pg` yang belum terpasang.
  *
- * Prasyarat deploy ke Netlify:
- * 1. Jalankan /netlify/schema.sql pada instance PostgreSQL Anda.
- * 2. Tambahkan dependency `pg` di proyek Netlify dan atur environment variables di Netlify UI:
+ * Prasyarat deploy ke Netlify (hanya jika ingin mengaktifkan backend PostgreSQL):
+ * 1. Pindahkan file ini ke /netlify/functions/sync-boilerplate.mjs.
+ * 2. Jalankan /netlify/schema.sql pada instance PostgreSQL Anda.
+ * 3. Tambahkan dependency `pg` di proyek Netlify dan atur environment variables di Netlify UI:
  *    DB_HOST, DB_PORT, DB_USER, DB_PASSWORD, DB_NAME, serta SYNC_ADMIN_SECRET (atau verifikasi token Firebase Auth).
- * 3. Jangan pernah memanggil koneksi PostgreSQL langsung dari browser; gunakan path relatif /.netlify/functions/...
+ * 4. Jangan pernah memanggil koneksi PostgreSQL langsung dari browser; gunakan path relatif /.netlify/functions/...
  */
 
 import pg from 'pg';
