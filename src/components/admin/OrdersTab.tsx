@@ -421,7 +421,11 @@ export function OrdersTab({
       )}
 
       <ReceiptModal
-        order={selectedOrder}
+        order={
+          selectedOrder
+            ? orders.find((o) => o.id === selectedOrder.id) || selectedOrder
+            : null
+        }
         settings={settings}
         title="Detail Struk Pesanan"
         targetPhone="customer"

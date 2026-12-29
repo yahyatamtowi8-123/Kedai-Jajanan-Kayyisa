@@ -49,6 +49,7 @@ import {
 import { formatDateTime, formatRupiah } from '../utils/format';
 import { isValidAnnouncementImageUrl } from '../utils/image';
 import type { SyncConnectionStatus } from '../utils/syncStatus';
+import { AdminSurveyResultsCard } from './AdminSurveyResultsCard';
 import { BrandLogo } from './BrandLogo';
 import { CustomerSurveyCard } from './CustomerSurveyCard';
 import { DraggableFloatingDock } from './DraggableFloatingDock';
@@ -87,7 +88,9 @@ interface StorefrontViewProps {
   rewardStatus: StorefrontRewardStatus;
   rewardClaims: RewardClaim[];
   onOpenRewardSelection: () => void;
+  surveys?: CustomerSurvey[];
   onSubmitSurvey?: (survey: CustomerSurvey) => Promise<void>;
+  onDeleteSurvey?: (surveyId: string) => void;
   isFullscreen?: boolean;
   onToggleFullscreen?: () => void;
   showOrderGuide?: boolean;
@@ -132,7 +135,9 @@ export function StorefrontView({
   rewardStatus,
   rewardClaims,
   onOpenRewardSelection,
+  surveys = [],
   onSubmitSurvey,
+  onDeleteSurvey,
   isFullscreen = false,
   onToggleFullscreen,
   showOrderGuide = false,
@@ -688,13 +693,23 @@ export function StorefrontView({
         )}
 
         {/* Bilah Survei Kepuasan Pelanggan (Di atas daftar menu, di bawah Pengumuman jika ada) */}
-        {settings.surveySettings?.enabled && onSubmitSurvey && (
+        {settings.surveySettings?.enabled && (isAdminLoggedIn || onSubmitSurvey) && (
           <div className="max-w-6xl mx-auto px-4 sm:px-6 pt-6">
-            <CustomerSurveyCard
-              surveySettings={settings.surveySettings}
-              loggedInCustomer={loggedInCustomer}
-              onSubmitSurvey={onSubmitSurvey}
-            />
+            {isAdminLoggedIn ? (
+              <AdminSurveyResultsCard
+                surveySettings={settings.surveySettings}
+                surveys={surveys}
+                onDeleteSurvey={onDeleteSurvey}
+              />
+            ) : (
+              onSubmitSurvey && (
+                <CustomerSurveyCard
+                  surveySettings={settings.surveySettings}
+                  loggedInCustomer={loggedInCustomer}
+                  onSubmitSurvey={onSubmitSurvey}
+                />
+              )
+            )}
           </div>
         )}
 

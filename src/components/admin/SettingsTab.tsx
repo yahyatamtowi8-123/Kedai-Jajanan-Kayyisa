@@ -60,6 +60,7 @@ import {
   GOOGLE_APPS_SCRIPT_CODE,
   verifyAppsScriptConnection,
 } from '../../utils/appsScriptSync';
+import { computeSurveyStats } from '../../utils/survey';
 import {
   calculateMonthlyWinners,
   formatMonthLabel,
@@ -1720,10 +1721,8 @@ export function SettingsTab({
 
       {/* SUB-MENU SURVEI: Pengaturan & Hasil Survei Kepuasan Pelanggan */}
       {subTab === 'survey' && (() => {
-        const avgRating =
-          surveys.length > 0
-            ? surveys.reduce((sum, s) => sum + (Number(s.rating) || 0), 0) / surveys.length
-            : 0;
+        const surveyStats = computeSurveyStats(surveys);
+        const avgRating = surveyStats.average;
         return (
           <div className="space-y-5">
             <section className="rounded-2xl border border-pink-100 bg-white/95 p-5 sm:p-6 space-y-5">

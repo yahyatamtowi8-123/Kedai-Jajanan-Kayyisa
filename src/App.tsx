@@ -792,7 +792,10 @@ export default function App() {
 
   // Langganan hasil survei kepuasan pelanggan khusus di Panel Admin (hemat kuota Firestore)
   useEffect(() => {
-    if (!isAdminLoggedIn) return;
+    if (!isAdminLoggedIn) {
+      setSurveys([]);
+      return;
+    }
     const unsub = subscribeSurveys({
       onSurveys: (items) => setSurveys(items),
       onError: (err) => console.warn('Survey subscription warning:', err),
@@ -994,102 +997,56 @@ export default function App() {
   // Langganan realtime seluruh koleksi Firestore otomatis sejak aplikasi dibuka
   // (berjalan di Netlify & seluruh perangkat tanpa mewajibkan login Google ulang)
   useEffect(() => {
-    let reconciledLocalOnBoot = false;
-    let latestCloudState: {
-      products?: Product[];
-      orders?: Order[];
-      customers?: CustomerAccount[];
-      expenses?: Expense[];
-      rewardClaims?: RewardClaim[];
-      settings?: StoreSettings | null;
-    } = {};
+    const reconciledCollections = new Set<string>();
 
-    const reconcilePendingLocalRecords = () => {
-      if (reconciledLocalOnBoot) return;
-      reconciledLocalOnBoot = true;
-      const snap = latestDataRef.current;
+    const findNewerOrMissingWithPreservedCreatedAt = <
+      T extends { id: string; updatedAt?: string; createdAt?: string },
+    >(
+      localList: T[],
+      cloudList: T[]
+    ): T[] => {
       const deletedSet = new Set(loadDeletedIds());
-
-      const findNewerOrMissing = <T extends { id: string; updatedAt?: string }>(
-        localList: T[],
-        cloudList: T[] = []
-      ): T[] => {
-        const cloudMap = new Map(cloudList.map((item) => [item.id, item]));
-        return localList.filter((loc) => {
-          if (!loc?.id || deletedSet.has(loc.id)) return false;
-          const rem = cloudMap.get(loc.id);
-          if (!rem) return true;
-          return Boolean(loc.updatedAt && (!rem.updatedAt || loc.updatedAt > rem.updatedAt));
-        });
-      };
-
-      const pendingProducts = findNewerOrMissing(snap.products, latestCloudState.products);
-      const pendingOrders = findNewerOrMissing(snap.orders, latestCloudState.orders);
-      const pendingCustomers = findNewerOrMissing(snap.customers, latestCloudState.customers);
-      const pendingExpenses = findNewerOrMissing(snap.expenses, latestCloudState.expenses);
-      const pendingClaims = findNewerOrMissing(
-        snap.rewardClaims.map((c) => ({ ...c, updatedAt: c.claimedAt })),
-        latestCloudState.rewardClaims?.map((c) => ({ ...c, updatedAt: c.claimedAt }))
-      );
-
-      const cloudSettings = latestCloudState.settings;
-      const savedRecently = Date.now() - lastLocalSettingsSaveMsRef.current < 15000;
-      const shouldPushSettings =
-        cloudSettings === null ||
-        savedRecently ||
-        Boolean(
-          snap.settings.updatedAt &&
-            (!cloudSettings?.updatedAt || snap.settings.updatedAt > cloudSettings.updatedAt)
-        );
-
-      if (shouldPushSettings) {
-        void saveSettingsToCloud(snap.settings).catch((err) =>
-          console.warn('Boot settings cloud sync warning:', err)
-        );
+      const cloudMap = new Map(cloudList.map((item) => [item.id, item]));
+      const out: T[] = [];
+      for (const loc of localList) {
+        if (!loc?.id || deletedSet.has(loc.id)) continue;
+        const rem = cloudMap.get(loc.id);
+        if (!rem) {
+          out.push(loc);
+          continue;
+        }
+        if (loc.updatedAt && (!rem.updatedAt || loc.updatedAt > rem.updatedAt)) {
+          out.push(
+            rem.createdAt ? { ...loc, createdAt: rem.createdAt } : loc
+          );
+        }
       }
-      pendingProducts.forEach((p) => {
-        void saveProductToCloud(p).catch((err) =>
-          console.warn('Boot product cloud sync warning:', err)
-        );
-      });
-      pendingOrders.forEach((o) => {
-        void saveOrderToCloud(o).catch((err) =>
-          console.warn('Boot order cloud sync warning:', err)
-        );
-      });
-      pendingCustomers.forEach((c) => {
-        void saveCustomerToCloud(c).catch((err) =>
-          console.warn('Boot customer cloud sync warning:', err)
-        );
-      });
-      pendingExpenses.forEach((e) => {
-        void saveExpenseToCloud(e).catch((err) =>
-          console.warn('Boot expense cloud sync warning:', err)
-        );
-      });
-      pendingClaims.forEach((r) => {
-        void saveRewardClaimToCloud(r).catch((err) =>
-          console.warn('Boot reward claim cloud sync warning:', err)
-        );
-      });
+      return out;
     };
 
     const unsub = subscribeAllStoreCollections({
       onProducts: (cloudProducts, removedIds, fromCache) => {
-        latestCloudState.products = cloudProducts;
         const deletedIds = mergeDeletedIds(removedIds);
         setProducts((prev) => {
           const merged = mergeRecordsPermanently(prev, cloudProducts, deletedIds);
           saveProducts(merged);
           return merged;
         });
-        if (!fromCache && !firebaseBootSyncedRef.current) {
+        if (!fromCache && !reconciledCollections.has('products')) {
+          reconciledCollections.add('products');
           firebaseBootSyncedRef.current = true;
-          window.setTimeout(reconcilePendingLocalRecords, 250);
+          const pending = findNewerOrMissingWithPreservedCreatedAt(
+            latestDataRef.current.products,
+            cloudProducts
+          );
+          pending.forEach((p) => {
+            void saveProductToCloud(p).catch((err) =>
+              console.warn('Boot product cloud sync warning:', err)
+            );
+          });
         }
       },
       onSettings: (cloudSettings, fromCache) => {
-        latestCloudState.settings = cloudSettings;
         if (cloudSettings) {
           const forcePreferLocal = Date.now() - lastLocalSettingsSaveMsRef.current < 15000;
           setSettings((prev) => {
@@ -1103,13 +1060,26 @@ export default function App() {
             return merged;
           });
         }
-        if (!fromCache && !firebaseBootSyncedRef.current) {
+        if (!fromCache && !reconciledCollections.has('settings')) {
+          reconciledCollections.add('settings');
           firebaseBootSyncedRef.current = true;
-          window.setTimeout(reconcilePendingLocalRecords, 250);
+          const snapSettings = latestDataRef.current.settings;
+          const savedRecently = Date.now() - lastLocalSettingsSaveMsRef.current < 15000;
+          const shouldPushSettings =
+            cloudSettings === null ||
+            savedRecently ||
+            Boolean(
+              snapSettings.updatedAt &&
+                (!cloudSettings?.updatedAt || snapSettings.updatedAt > cloudSettings.updatedAt)
+            );
+          if (shouldPushSettings) {
+            void saveSettingsToCloud(snapSettings).catch((err) =>
+              console.warn('Boot settings cloud sync warning:', err)
+            );
+          }
         }
       },
-      onOrders: (cloudOrders, removedIds) => {
-        latestCloudState.orders = cloudOrders;
+      onOrders: (cloudOrders, removedIds, fromCache) => {
         const deletedIds = mergeDeletedIds(removedIds);
         setOrders((prev) => {
           const merged = mergeRecordsPermanently(prev, cloudOrders, deletedIds).sort((a, b) =>
@@ -1118,9 +1088,20 @@ export default function App() {
           saveOrders(merged);
           return merged;
         });
+        if (!fromCache && !reconciledCollections.has('orders')) {
+          reconciledCollections.add('orders');
+          const pending = findNewerOrMissingWithPreservedCreatedAt(
+            latestDataRef.current.orders,
+            cloudOrders
+          );
+          pending.forEach((o) => {
+            void saveOrderToCloud(o).catch((err) =>
+              console.warn('Boot order cloud sync warning:', err)
+            );
+          });
+        }
       },
-      onCustomers: (cloudCustomers, removedIds) => {
-        latestCloudState.customers = cloudCustomers;
+      onCustomers: (cloudCustomers, removedIds, fromCache) => {
         const deletedIds = mergeDeletedIds(removedIds);
         setCustomers((prev) => {
           const merged = normalizeCustomerUsernames(
@@ -1130,24 +1111,58 @@ export default function App() {
           saveCustomers(merged);
           return merged;
         });
+        if (!fromCache && !reconciledCollections.has('customers')) {
+          reconciledCollections.add('customers');
+          const pending = findNewerOrMissingWithPreservedCreatedAt(
+            latestDataRef.current.customers,
+            cloudCustomers
+          );
+          pending.forEach((c) => {
+            void saveCustomerToCloud(c).catch((err) =>
+              console.warn('Boot customer cloud sync warning:', err)
+            );
+          });
+        }
       },
-      onExpenses: (cloudExpenses, removedIds) => {
-        latestCloudState.expenses = cloudExpenses;
+      onExpenses: (cloudExpenses, removedIds, fromCache) => {
         const deletedIds = mergeDeletedIds(removedIds);
         setExpenses((prev) => {
           const merged = mergeRecordsPermanently(prev, cloudExpenses, deletedIds);
           saveExpenses(merged);
           return merged;
         });
+        if (!fromCache && !reconciledCollections.has('expenses')) {
+          reconciledCollections.add('expenses');
+          const pending = findNewerOrMissingWithPreservedCreatedAt(
+            latestDataRef.current.expenses,
+            cloudExpenses
+          );
+          pending.forEach((e) => {
+            void saveExpenseToCloud(e).catch((err) =>
+              console.warn('Boot expense cloud sync warning:', err)
+            );
+          });
+        }
       },
-      onRewardClaims: (cloudClaims, removedIds) => {
-        latestCloudState.rewardClaims = cloudClaims;
+      onRewardClaims: (cloudClaims, removedIds, fromCache) => {
         const deletedIds = mergeDeletedIds(removedIds);
         setRewardClaims((prev) => {
           const merged = mergeRecordsPermanently(prev, cloudClaims, deletedIds);
           saveRewardClaims(merged);
           return merged;
         });
+        if (!fromCache && !reconciledCollections.has('reward_claims')) {
+          reconciledCollections.add('reward_claims');
+          const pending = findNewerOrMissingWithPreservedCreatedAt(
+            latestDataRef.current.rewardClaims.map((c) => ({ ...c, updatedAt: c.claimedAt })),
+            cloudClaims.map((c) => ({ ...c, updatedAt: c.claimedAt }))
+          );
+          pending.forEach((r) => {
+            void saveRewardClaimToCloud(r).catch((err) =>
+              console.warn('Boot reward claim cloud sync warning:', err)
+            );
+          });
+        }
       },
       onTombstones: (tombstoneIds) => {
         const deletedIds = mergeDeletedIds(tombstoneIds);
@@ -1713,8 +1728,10 @@ export default function App() {
   };
 
   const handleUpdateCustomerProfile = (updated: CustomerAccount) => {
+    const existing = customers.find((c) => c.id === updated.id);
     const stamped: CustomerAccount = {
       ...updated,
+      createdAt: existing?.createdAt || updated.createdAt || new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
     const nextCustomers = customers.map((c) => (c.id === stamped.id ? stamped : c));
@@ -1933,6 +1950,7 @@ export default function App() {
     if (!existing || !canCustomerEditOrder(existing)) return;
     const stamped: Order = {
       ...updatedOrder,
+      createdAt: existing.createdAt,
       updatedAt: getNextMonotonicTimestamp(existing.updatedAt),
     };
     const nextOrders = orders.map((o) => (o.id === orderId ? stamped : o));
@@ -1963,6 +1981,7 @@ export default function App() {
     const existing = products.find((p) => p.id === product.id);
     const stamped: Product = {
       ...product,
+      createdAt: existing?.createdAt || product.createdAt || new Date().toISOString(),
       updatedAt: getNextMonotonicTimestamp(existing?.updatedAt),
     };
     const exists = Boolean(existing);
@@ -2071,39 +2090,56 @@ export default function App() {
   };
 
   const handleRestoreBackup = (data: StoreBackupData) => {
-    const nextCustomers = Array.isArray(data.customers) ? data.customers : customers;
+    const currentSnap = latestDataRef.current;
+    const preserveCreatedAt = <T extends { id: string; createdAt: string }>(
+      incomingList: T[],
+      existingList: T[]
+    ): T[] => {
+      const existingMap = new Map(existingList.map((item) => [item.id, item]));
+      return incomingList.map((item) => {
+        const match = existingMap.get(item.id);
+        return match?.createdAt ? { ...item, createdAt: match.createdAt } : item;
+      });
+    };
+
+    const nextProducts = preserveCreatedAt(data.products, currentSnap.products);
+    const nextOrders = preserveCreatedAt(data.orders, currentSnap.orders);
+    const nextCustomers = Array.isArray(data.customers)
+      ? preserveCreatedAt(data.customers, currentSnap.customers)
+      : currentSnap.customers;
     const nextClaims = Array.isArray(data.rewardClaims) ? data.rewardClaims : rewardClaims;
-    setProducts(data.products);
-    setOrders(data.orders);
+
+    setProducts(nextProducts);
+    setOrders(nextOrders);
     setExpenses(data.expenses);
     setSettings(data.settings);
     setCredentials(data.credentials);
     if (Array.isArray(data.customers)) {
-      setCustomers(data.customers);
-      saveCustomers(data.customers);
+      setCustomers(nextCustomers);
+      saveCustomers(nextCustomers);
     }
     if (Array.isArray(data.rewardClaims)) {
-      setRewardClaims(data.rewardClaims);
-      saveRewardClaims(data.rewardClaims);
+      setRewardClaims(nextClaims);
+      saveRewardClaims(nextClaims);
     }
 
-    saveProducts(data.products);
-    saveOrders(data.orders);
+    saveProducts(nextProducts);
+    saveOrders(nextOrders);
     saveExpenses(data.expenses);
     saveSettings(data.settings);
     saveCredentials(data.credentials);
 
     void pushAllLocalDataToCloud({
-      products: data.products,
-      orders: data.orders,
+      products: nextProducts,
+      orders: nextOrders,
       expenses: data.expenses,
       customers: nextCustomers,
       rewardClaims: nextClaims,
       settings: data.settings,
     }).catch((err) => console.warn('Cloud backup restore sync warning:', err));
     triggerAutoSpreadsheetSync({
-      products: data.products,
-      orders: data.orders,
+      products: nextProducts,
+      orders: nextOrders,
       expenses: data.expenses,
       customers: nextCustomers,
       rewardClaims: nextClaims,
@@ -2586,7 +2622,9 @@ export default function App() {
           rewardStatus={rewardStatus}
           rewardClaims={rewardClaims}
           onOpenRewardSelection={() => setViewMode('reward-selection')}
+          surveys={surveys}
           onSubmitSurvey={handleSubmitSurvey}
+          onDeleteSurvey={handleDeleteSurvey}
           isFullscreen={isFullscreen}
           onToggleFullscreen={handleToggleFullscreen}
           showOrderGuide={showOrderGuide}

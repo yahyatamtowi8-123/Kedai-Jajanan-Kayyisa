@@ -554,10 +554,27 @@ export async function saveRewardClaimToCloud(claim: RewardClaim): Promise<void> 
   }
 }
 
+let lastLeaderboardSignature = '';
+
 export async function syncLeaderboardToCloud(
   winners: MonthlyWinner[],
   announced: boolean
 ): Promise<void> {
+  const sig = JSON.stringify({
+    announced,
+    winners: winners.map((w) => ({
+      m: w.monthKey,
+      r: w.rank,
+      n: w.name,
+      c: w.orderCount,
+      t: w.totalSpent,
+      p: w.prizeTitle,
+    })),
+  });
+  if (sig === lastLeaderboardSignature) {
+    return;
+  }
+
   for (const w of winners) {
     const id = sanitizeId(`win-${w.monthKey}-${w.rank}`);
     const path = `leaderboard/${id}`;
@@ -576,6 +593,7 @@ export async function syncLeaderboardToCloud(
       handleFirestoreError(error, OperationType.WRITE, path);
     }
   }
+  lastLeaderboardSignature = sig;
 }
 
 export async function pushAllLocalDataToCloud(data: {
@@ -632,10 +650,10 @@ export async function resetCloudStoreCollections(params: {
 export function subscribeAllStoreCollections(callbacks: {
   onProducts: (products: Product[], removedIds: string[], fromCache: boolean) => void;
   onSettings: (settings: StoreSettings | null, fromCache: boolean) => void;
-  onOrders: (orders: Order[], removedIds: string[]) => void;
-  onCustomers: (customers: CustomerAccount[], removedIds: string[]) => void;
-  onExpenses: (expenses: Expense[], removedIds: string[]) => void;
-  onRewardClaims: (claims: RewardClaim[], removedIds: string[]) => void;
+  onOrders: (orders: Order[], removedIds: string[], fromCache: boolean) => void;
+  onCustomers: (customers: CustomerAccount[], removedIds: string[], fromCache: boolean) => void;
+  onExpenses: (expenses: Expense[], removedIds: string[], fromCache: boolean) => void;
+  onRewardClaims: (claims: RewardClaim[], removedIds: string[], fromCache: boolean) => void;
   onTombstones: (deletedIds: string[]) => void;
   onSyncSignal?: (signal: { updatedBy: string; lastUpdatedIso: string }) => void;
   onSyncState?: (state: { hasSnapshot: boolean; fromCache: boolean }) => void;
@@ -737,7 +755,8 @@ export function subscribeAllStoreCollections(callbacks: {
       hasInitialOrders = true;
       callbacks.onOrders(
         snap.docs.map((d) => d.data() as Order),
-        removedIds
+        removedIds,
+        snap.metadata.fromCache
       );
     },
     (error) => {
@@ -765,7 +784,8 @@ export function subscribeAllStoreCollections(callbacks: {
       hasInitialCustomers = true;
       callbacks.onCustomers(
         snap.docs.map((d) => d.data() as CustomerAccount),
-        removedIds
+        removedIds,
+        snap.metadata.fromCache
       );
     },
     (error) => {
@@ -779,6 +799,7 @@ export function subscribeAllStoreCollections(callbacks: {
 
   const unsubExpenses = onSnapshot(
     collection(db, 'expenses'),
+    { includeMetadataChanges: true },
     (snap) => {
       const removedIds = hasInitialExpenses
         ? snap
@@ -789,7 +810,8 @@ export function subscribeAllStoreCollections(callbacks: {
       hasInitialExpenses = true;
       callbacks.onExpenses(
         snap.docs.map((d) => d.data() as Expense),
-        removedIds
+        removedIds,
+        snap.metadata.fromCache
       );
     },
     (error) => {
@@ -803,6 +825,7 @@ export function subscribeAllStoreCollections(callbacks: {
 
   const unsubClaims = onSnapshot(
     collection(db, 'reward_claims'),
+    { includeMetadataChanges: true },
     (snap) => {
       const removedIds = hasInitialClaims
         ? snap
@@ -813,7 +836,8 @@ export function subscribeAllStoreCollections(callbacks: {
       hasInitialClaims = true;
       callbacks.onRewardClaims(
         snap.docs.map((d) => d.data() as RewardClaim),
-        removedIds
+        removedIds,
+        snap.metadata.fromCache
       );
     },
     (error) => {

@@ -28,23 +28,23 @@ const firestoreDatabaseId =
     ? (firebaseConfig as { firestoreDatabaseId: string }).firestoreDatabaseId
     : undefined;
 
+const firestoreSettings = {
+  // Stabilkan koneksi realtime di jaringan HP, proxy, dan iframe preview agar tidak memicu
+  // peringatan "WebChannelConnection RPC 'Listen' stream transport errored".
+  experimentalForceLongPolling: true,
+  experimentalLongPollingOptions: {
+    timeoutSeconds: 20,
+  },
+  localCache: persistentLocalCache({
+    tabManager: persistentMultipleTabManager(),
+  }),
+};
+
 let firestoreInstance: Firestore;
 try {
   firestoreInstance = firestoreDatabaseId
-    ? initializeFirestore(
-        app,
-        {
-          localCache: persistentLocalCache({
-            tabManager: persistentMultipleTabManager(),
-          }),
-        },
-        firestoreDatabaseId
-      )
-    : initializeFirestore(app, {
-        localCache: persistentLocalCache({
-          tabManager: persistentMultipleTabManager(),
-        }),
-      });
+    ? initializeFirestore(app, firestoreSettings, firestoreDatabaseId)
+    : initializeFirestore(app, firestoreSettings);
 } catch {
   firestoreInstance = firestoreDatabaseId
     ? getFirestore(app, firestoreDatabaseId)
